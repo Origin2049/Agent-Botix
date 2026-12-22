@@ -1,0 +1,189 @@
+# Agent Bot 工作台
+
+> 把想法交给一支 AI 小队。
+
+一个**本地优先的多智能体协作与运营控制台**：在同一个工作区里创建智能体、测试对话、分配任务、沉淀知识，并查看每一次运行记录。界面使用中文，桌面端与移动端均已适配。
+
+同一份代码支持两种形态：**DSH 主面板插件**（`agent-bot-workbench` bundle）与**独立本地 Web 应用**。插件形态复用 DSH 的运行中 Web 服务，不需要另起端口。
+
+![Agent Bot 工作台概览](docs/screenshots/overview.png)
+
+## 核心能力
+
+- **工作台布局**：左侧栏依次为「团队创建」「任务中心」「Skill 管理」「插件管理」「知识库」「团队切换」，其下展示 Bot 成员列表，底部为 Token 实时消耗。Logo 可回到概览；对话测试从 Bot 成员卡片的「发起对话」进入，运行日志与设置仍可通过顶部通知、头像与命令面板打开。
+- **概览**：在线智能体与任务指标、近 7 / 14 天运行趋势、实时动态、任务聚焦和快捷入口。
+- **团队创建**：创建、编辑、暂停和删除 Bot 成员；配置模型、温度、头像、System Prompt 与可用 Skill。
+- **对话测试**：多会话管理、流式输出、Markdown 渲染（含表格与代码块）、上下文面板与知识引用；演示模式开箱即用。
+- **任务中心**：待处理 / 进行中 / 已完成看板，支持拖拽换列、优先级、截止日期、标签、执行进度与智能体分配。
+- **Skill 管理**：按分类管理 Skill 启用状态，并可查看哪些 Bot 已授权使用。
+- **插件管理**：读取 DSH 当前已启用或已安装的插件列表与状态，支持搜索与按启用状态筛选；该页只读，不修改宿主插件配置。独立 Web 模式会显示仅 DSH 可用的说明。
+- **知识库**：新建 / 编辑 / 删除 / 启用知识文档，支持直接导入 Markdown（`.md` / `.markdown`）、纯文本（`.txt`）、Word（`.docx`）、PDF 和 Excel（`.xlsx` / `.xls`）。
+- **运行日志**：按级别与关键词筛选、分页、刷新和导出 JSON。
+- **设置**：工作区信息、OpenAI 兼容模型服务配置与连接测试、演示模式、数据导出、恢复演示数据。
+- **全局体验**：`Ctrl / ⌘ + K` 命令面板、通知浮层、Toast 反馈、表单校验、空状态与响应式导航。
+
+## 界面预览
+
+| 团队创建 | 对话测试 |
+| --- | --- |
+| ![团队创建](docs/screenshots/agents.png) | ![对话测试](docs/screenshots/chat.png) |
+| **任务中心** | **知识库** |
+| ![任务中心](docs/screenshots/tasks.png) | ![知识库](docs/screenshots/knowledge.png) |
+
+## 作为 DSH 插件运行
+
+工作区根目录就是可安装的 DSH bundle：
+
+- 包名 `agent-bot-workbench`，兼容 `dsh ^0.3.0-rc.4`；Host 入口 `./dsh/host.js`，Client 入口 `./dsh/client.js`。
+- 在当前 desktop profile 中已通过 DSH 插件管理器安装并启用（Host 行 `include:agent-bot-workbench` 为 `active`）。
+- **打开方式**：在 DSH 左侧栏点击「Agent Bot 工作台」图标，工作台会占据主面板；侧栏项在 DSH 的 Plugins 上方。若刚安装后没有出现，刷新一次页面。
+- 在其他 profile 安装：进入 DSH 的「插件」页面，使用添加本地插件目录的入口选择本目录。`pnpm-workspace.yaml` 里的 `allowBuilds` 允许构建期依赖 `esbuild`，运行时不需要构建步骤。
+
+**数据位置**：DSH 插件形态把工作区数据保存在 `$DSH_HOME/agent-bot-workbench/db.json`（Windows 默认 `%USERPROFILE%\.dsh\agent-bot-workbench\db.json`），与独立 Web 应用的 `data/db.json` 相互独立。Host 会把原有 Express API 挂载到 DSH Web 服务的 `/agent-bot-workbench/api` 前缀下，沿用了 DSH 的连接认证，页面内仍使用原来的 SSE 流式对话。可在 bundle 的 Host 配置中传入 `dataDir` 覆盖保存目录。
+
+**插件元数据**：标题和描述位于 `locale/en.json` 与 `locale/zh.json`，图标为 `icon.svg`。当前不修改 DSH 自身的智能体、会话或系统设置，只添加一个主面板和侧栏入口；「插件管理」页只读展示宿主插件列表。
+
+**修改后重载**：编辑 `src/` 或 `server/` 后运行 `pnpm build`（会同时更新 `dist/` 与 `dsh/client.js`）。profile 中装有 DS Bot 时，它会在检测到已批准 bundle 的内容变化后自动停用旧版本，需要到 DS Bot 的「设置 → 插件」里对 Agent Bot 工作台重新批准一次，批准即会重新启用并加载新 Client bundle。没有 DS Bot 的 profile 可在 DSH 插件页关闭再启用，或重新加载页面。
+
+## 独立 Web 应用：快速开始
+
+**环境要求**：Node.js 20+、pnpm 10+（开发环境使用 Node.js 24 与 pnpm 11）。
+
+### 方式一：一键启动（Windows）
+
+双击 `start-workbench.cmd`。首次启动会自动安装依赖并构建，然后打开：
+
+**http://127.0.0.1:8787**
+
+### 方式二：命令行
+
+```powershell
+pnpm install
+pnpm build
+pnpm start
+```
+
+启动后访问 http://127.0.0.1:8787。服务默认只监听本机 `127.0.0.1`，并使用 `data/db.json` 持久化工作区数据。
+
+### 开发模式
+
+```powershell
+pnpm dev
+```
+
+同时启动后端（`127.0.0.1:8787`）与 Vite 开发服务（`127.0.0.1:5173`）。请访问 **http://127.0.0.1:5173**，`/api` 请求会由 Vite 代理到后端。
+
+## 接入真实模型
+
+首次启动默认处于**演示模式**，不需要 API Key，也不会发起任何外部请求。要切换到真实模型：
+
+1. 进入「设置 → 模型服务」。
+2. 选择 DeepSeek、OpenAI 或「自定义接口」，关闭「演示模式」。
+3. 填写 **API Base URL**、**默认模型** 与 **API Key**。
+4. 点击「测试连接」，确认成功后保存。
+
+模型服务需要兼容 OpenAI 的 `POST /chat/completions` 协议（支持 SSE 流式返回）。DeepSeek 预设的 Base URL 为 `https://api.deepseek.com`，模型为 `deepseek-chat`。
+
+真实对话会发送：当前智能体的 System Prompt、最近 20 条消息、已启用的知识库内容（总预算约 8,000 字符）以及已授权工具的名称。响应按块流入界面并写入会话记录。
+
+> **密钥存储说明**：API Key 仅保存在本机数据文件中（明文文件，请勿提交或随意分享）：DSH 插件形态为 `$DSH_HOME/agent-bot-workbench/db.json`，独立形态为 `data/db.json`。`/api/state` 与工作区导出只返回掩码末尾四位。`.gitignore` 已忽略仓库内的 `data/db.json`。
+
+## 文档导入
+
+在知识库右上角点击「导入文档」即可选择文件，导入后会转换为可检索的文档内容并默认启用，可在文档抽屉中继续修改标题、分类和内容。
+
+| 格式 | 读取方式 |
+| --- | --- |
+| `.md` / `.markdown` / `.txt` | 按 UTF-8 纯文本读入，保留 Markdown 结构。 |
+| `.docx` | 通过 mammoth 转为 Markdown，保留标题、列表、链接与段落文字；图片不会导入。 |
+| `.pdf` | 提取 PDF 的文字层，保留分页文本；扫描版 PDF 需要先做 OCR。 |
+| `.xlsx` / `.xls` / `.xlsm` | 按工作表提取单元格文本，每个工作表写成带标题的 Markdown 表格。 |
+
+单个文件上限为 20MB；提取后的正文超过 20 万字时会截断并给出提示。旧版二进制 `.doc` 不支持，请在 Word 中另存为 `.docx` 后导入。Word 中未嵌入文字层的图片、PDF 扫描页，以及 Excel 的样式、图表、宏不会进入知识库正文。
+
+## 演示模式与数据
+
+- 演示回复由 `server/demo.js` 的本地模板生成，不调用外部模型；新生成的回复会在对话中标注「演示生成」。
+- 首次启动会写入一组示例数据：6 位智能体、7 个任务、4 篇知识文档、3 段历史对话和运行日志。你可以在「设置 → 本地数据」中随时恢复演示数据（模型服务配置会保留）。
+- 独立模式的数据文件位于 `data/db.json`；DSH 插件模式位于 `$DSH_HOME/agent-bot-workbench/db.json`。删除数据文件并重启对应服务后，会按当日日期重新生成一套演示数据。
+- 可用环境变量：`PORT`（默认 `8787`）、`HOST`（默认 `127.0.0.1`）、`AGENT_BOT_DATA_DIR`（自定义数据目录）。
+
+### 当前版本边界
+
+- **Skill 管理**页面负责 Skill 启用状态和 Bot 授权配置；对话时 Skill 名称会进入系统提示，但当前版本**没有实现**联网搜索、邮件发送、浏览器操作、代码解释器等外部执行器。调用次数、智能体成功率等初始数字属于演示数据。
+- **团队切换**沿用当前的本地单团队工作区设置（工作区名称、标语与负责人），暂未提供多团队数据隔离。**插件管理**展示的是当前 DSH profile 的插件清单，安装、启用或卸载仍需在 DSH 的插件页面操作；独立 Web 模式下不可用。
+- 知识库文档会作为上下文加入真实模型请求；演示模式仅依据角色与问题类型选用模板，并标注参考文档。
+- 工作台是单机本地应用，未内置账号、登录或多人权限系统；请不要直接把它暴露到公网。
+- 暂未提供数据导入功能与定时任务调度；你可以导出完整 JSON 备份。
+- DSH 内嵌模式沿用宿主的字体栈，但工作台保留自身的亮色品牌界面，暂不随 DSH 暗色主题切换；主机与插件 API 均有 DSH 连接认证保护，Host 路由默认拒绝匿名请求。
+
+## 常用命令
+
+| 命令 | 说明 |
+| --- | --- |
+| `pnpm dev` | 启动后端与 Vite 开发服务 |
+| `pnpm build` | 类型检查，构建独立版到 `dist/`，并生成 DSH Client bundle `dsh/client.js` |
+| `pnpm build:dsh` | 只重建 DSH Client bundle |
+| `pnpm test:dsh` | 用临时数据目录验证 DSH Host 的 HTTP 路由与 SSE 对话 |
+| `pnpm start` | 运行已构建版本（http://127.0.0.1:8787） |
+| `pnpm check` | 仅运行 TypeScript 类型检查 |
+| `pnpm preview` | 预览 Vite 构建产物 |
+
+## 项目结构
+
+```text
+.
+├─ server/                  # Express 服务端（ESM）
+│  ├─ api.js                # 可复用的 API 路由、SSE 对话（独立版与 DSH Host 共用）
+│  ├─ document-import.js    # Word / PDF / Excel / 文本解析与导入校验
+│  ├─ index.js              # 独立 Web 应用的静态资源与监听入口
+│  ├─ store.js              # JSON 数据存储、日志与每日指标
+│  ├─ seed.js               # 演示数据
+│  ├─ demo.js               # 演示模式回复生成
+│  └─ provider.js           # OpenAI 兼容模型调用、流式解析、连接测试
+├─ src/
+│  ├─ pages/                # 概览 / 团队创建 / 对话 / 任务 / Skill / 插件 / 知识库 / 日志 / 设置
+│  ├─ components/           # 布局、侧边栏、抽屉、弹窗、命令面板等
+│  ├─ state.tsx             # 工作区状态与刷新
+│  ├─ api.ts                # REST + SSE 客户端
+│  ├─ types.ts              # 数据模型
+│  ├─ plugin/               # DSH Client 入口、portal 适配与内嵌壳层样式
+│  ├─ index.css             # 设计令牌、组件样式与响应式规则
+│  └─ main.tsx / App.tsx
+├─ dsh/                     # DSH bundle 入口与构建产物
+│  ├─ host.js               # Host 插件：挂载 API 到 DSH Web 服务
+│  └─ client.js             # 构建出的 Client 插件（主面板 + 侧栏图标）
+├─ scripts/build-dsh-client.mjs # DSH Client 构建：作用域 CSS、容器查询、ModuleLoader 封装
+├─ cordis.patch.yml         # DSH bundle patch
+├─ locale/                  # 插件标题 / 描述（en、zh）
+├─ icon.svg                 # 插件图标
+├─ data/db.json             # 运行时生成的数据文件（已加入 .gitignore）
+├─ docs/screenshots/        # 界面截图
+├─ start-workbench.cmd      # Windows 一键启动入口
+├─ start-workbench.ps1
+└─ README.md
+```
+
+## API 一览
+
+独立模式接口位于 `/api`，DSH 插件模式位于 `/agent-bot-workbench/api`，响应为 JSON（对话接口为 `text/event-stream`）。两种形态的路由与数据结构一致：
+
+| 资源 | 接口 |
+| --- | --- |
+| 状态 | `GET /api/state`、`GET /api/health` |
+| DSH 插件清单 | `GET /api/host/plugins`（由 DSH Host 只读提供；独立模式返回 `available: false`） |
+| 智能体 | `POST /api/agents`、`PUT /api/agents/:id`、`DELETE /api/agents/:id` |
+| 任务 | `POST /api/tasks`、`PUT /api/tasks/:id`、`DELETE /api/tasks/:id` |
+| Skill | `PUT /api/tools/:id` |
+| 知识文档 | `POST /api/documents`、`POST /api/documents/import`、`PUT /api/documents/:id`、`DELETE /api/documents/:id` |
+| 会话 | `POST /api/sessions`、`PUT /api/sessions/:id`、`DELETE /api/sessions/:id` |
+| 对话 | `POST /api/chat`（SSE 事件：`meta`、`status`、`delta`、`done`、`error`） |
+| 设置 | `PUT /api/settings`、`POST /api/settings/test`、`POST /api/reset` |
+
+## 设计说明
+
+- 视觉以深林绿与酸橙绿为主色，叠加暖色智能体头像和低饱和背景；标题使用 Manrope，中文使用 Noto Sans SC，字体随构建产物离线打包。
+- 页面在桌面端为完整工作区；宽度 881–1180 px 时仍保留带标签、Bot 成员与 Token 卡片的完整侧栏；≤880 px 时切换为移动端抽屉导航与单列看板；≤720 px 适配手机布局。在 DSH 中，样式按**主面板插槽宽度**用容器查询响应，而不是按整个窗口宽度；弹窗、抽屉与命令面板都 portal 到插件作用域内，不覆盖 DSH 的侧栏和顶栏。
+- 所有数据改动会立即写入 JSON 文件；对话、任务推进与配置变更会同步写入运行日志并更新今日运行指标。
+
+更详细的截图与界面可在启动后直接查看；祝你用得顺手。
