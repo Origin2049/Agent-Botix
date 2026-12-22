@@ -1,0 +1,692 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import {
+  Bot,
+  Check,
+  ChevronDown,
+  LoaderCircle,
+  MessageSquarePlus,
+  Plus,
+  Search,
+  Settings2,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { api } from '../api';
+import { AgentAvatar } from '../components/AgentAvatar';
+import { EmptyState } from '../components/EmptyState';
+import { ConfirmDialog, Drawer } from '../components/Overlays';
+import { PageHeader } from '../components/PageHeader';
+import { Switch } from '../components/Switch';
+import { useStartChat } from '../hooks';
+import { AGENT_COLORS, agentIconOptions, getToolIcon } from '../icons';
+import { useApp } from '../state';
+import { useToast } from '../toast';
+import {
+  MODEL_LABELS,
+  type Agent,
+  type AgentStatus,
+  type ToolItem,
+} from '../types';
+import { cn } from '../utils';
+
+interface AgentFormState {
+  name: string;
+  role: string;
+  description: string;
+  systemPrompt: string;
+  model: string;
+  color: string;
+  icon: string;
+  tools: string[];
+  temperature: number;
+}
+
+const DEFAULT_PROMPT =
+  '你是一位专业、可靠的团队搭档。先理解用户的目标与上下文，再给出清晰、可执行的回答。回答时先给结论，再说明依据与下一步；不确定时明确说明，不编造事实。';
+
+function createBlankForm(agentCount: number, defaultModel: string, tools: ToolItem[]): AgentFormState {
+  return {
+    name: '',
+    role: '',
+    description: '',
+    systemPrompt: '',
+    model: defaultModel,
+    color: AGENT_COLORS[agentCount % AGENT_COLORS.length],
+    icon: 'sparkles',
+    tools: tools.filter((tool) => tool.enabled && tool.id === 'file-reader').map((tool) => tool.id),
+    temperature: 0.6,
+  };
+}
+
+function formFromAgent(agent: Agent): AgentFormState {
+  return {
+    name: agent.name,
+    role: agent.role,
+    description: agent.description,
+    systemPrompt: agent.systemPrompt,
+    model: agent.model,
+    color: agent.color,
+    icon: agent.icon,
+    tools: [...agent.tools],
+    temperature: agent.temperature,
+  };
+}
+
+export function AgentsPage() {
+  const { state, applyState, refresh } = useApp();
+  const { toast } = useToast();
+  const { startChat, creatingAgentId } = useStartChat();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<'all' | AgentStatus>('all');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editing, setEditing] = useState<Agent | null>(null);
+  const [form, setForm] = useState<AgentFormState | null>(null);
+  const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Agent | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  if (!state) return null;
+  const { agents, tools, settings } = state;
+
+  const openCreate = () => {
+    setEditing(null);
+    setForm(createBlankForm(agents.length, settings.model, tools));
+    setFormError('');
+    setDrawerOpen(true);
+  };
+
+  const openEdit = (agent: Agent) => {
+    setEditing(agent);
+    setForm(formFromAgent(agent));
+    setFormError('');
+    setDrawerOpen(true);
+  };
+
+  useEffect(() => {
+    if (!state) return;
+    const wantsNew = searchParams.get('new') === '1';
+    const editId = searchParams.get('edit');
+    if (!wantsNew && !editId) return;
+    if (wantsNew) {
+      openCreate();
+    } else if (editId) {
+      const target = state.agents.find((agent) => agent.id === editId);
+      if (target) openEdit(target);
+      else toast('这个智能体可能已被删除。', 'info');
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete('new');
+    next.delete('edit');
+    setSearchParams(next, { replace: true });
+    // openCreate/openEdit intentionally use the latest snapshot for this navigation.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, state?.agents]);
+
+  const closeDrawer = () => {
+    if (saving) return;
+    setDrawerOpen(false);
+    setEditing(null);
+    setForm(null);
+    setFormError('');
+  };
+
+  const visibleAgents = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return agents.filter((agent) => {
+      if (filter !== 'all' && agent.status !== filter) return false;
+      if (!needle) return true;
+      return `${agent.name} ${agent.role} ${agent.description} ${agent.model}`.toLowerCase().includes(needle);
+    });
+  }, [agents, filter, query]);
+
+  const counts = {
+    all: agents.length,
+    online: agents.filter((agent) => agent.status === 'online').length,
+    paused: agents.filter((agent) => agent.status === 'paused').length,
+  };
+
+  const toggleStatus = async (agent: Agent, nextOnline: boolean) => {
+    if (togglingId) return;
+    setTogglingId(agent.id);
+    try {
+      const response = await api.updateAgent(agent.id, { status: nextOnline ? 'online' : 'paused' });
+      applyState(response);
+      toast(nextOnline ? `「${agent.name}」已恢复在线` : `「${agent.name}」已暂停`, nextOnline ? 'success' : 'info');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '状态更新失败，请重试。', 'error');
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  const saveAgent = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!form || saving) return;
+    const name = form.name.trim();
+    const role = form.role.trim();
+    if (!name) {
+      setFormError('请先给这位搭档起一个名字。');
+      return;
+    }
+    if (!role) {
+      setFormError('请填写它的角色，例如「内容策划」。');
+      return;
+    }
+    setSaving(true);
+    setFormError('');
+    try {
+      const payload: Record<string, unknown> = {
+        name,
+        role,
+        description: form.description.trim(),
+        systemPrompt: form.systemPrompt.trim() || DEFAULT_PROMPT,
+        model: form.model || settings.model,
+        color: form.color,
+        icon: form.icon,
+        tools: form.tools,
+        temperature: form.temperature,
+      };
+      const response = editing
+        ? await api.updateAgent(editing.id, payload)
+        : await api.createAgent(payload);
+      applyState(response);
+      toast(editing ? `「${name}」的配置已保存` : `智能体「${name}」已创建，可以开始对话了`);
+      setSaving(false);
+      setDrawerOpen(false);
+      setEditing(null);
+      setForm(null);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : '保存失败，请稍后重试。');
+      setSaving(false);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      const response = await api.deleteAgent(deleteTarget.id);
+      applyState(response);
+      toast(`已删除智能体「${deleteTarget.name}」`, 'info');
+      setDeleteTarget(null);
+      setDrawerOpen(false);
+      setEditing(null);
+      setForm(null);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '删除失败，请重试。', 'error');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const updateForm = <K extends keyof AgentFormState>(key: K, value: AgentFormState[K]) => {
+    setForm((current) => (current ? { ...current, [key]: value } : current));
+    if (formError) setFormError('');
+  };
+
+  const modelOptions = Array.from(
+    new Set([
+      settings.model,
+      'deepseek-chat',
+      'deepseek-reasoner',
+      'gpt-4o',
+      'gpt-4o-mini',
+      'claude-sonnet-4-5',
+      ...(editing ? [editing.model] : []),
+    ].filter(Boolean)),
+  );
+
+  return (
+    <div className="page agents-page">
+      <PageHeader
+        eyebrow="TEAM BUILDER"
+        title="团队创建"
+        subtitle="为不同任务搭配合适的专家，组建你的 Bot 团队，管理它们的模型、Skill 与工作准则。"
+      >
+        <button type="button" className="btn btn-primary" onClick={openCreate}>
+          <Plus size={17} />
+          添加 Bot 成员
+        </button>
+      </PageHeader>
+
+      <div className="agent-toolbar">
+        <div className="filter-tabs" role="tablist" aria-label="按状态筛选">
+          {(
+            [
+              ['all', '全部', counts.all],
+              ['online', '在线', counts.online],
+              ['paused', '已暂停', counts.paused],
+            ] as const
+          ).map(([key, label, count]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={filter === key}
+              className={filter === key ? 'is-active' : ''}
+              onClick={() => setFilter(key)}
+            >
+              {label}
+              <span>{count}</span>
+            </button>
+          ))}
+        </div>
+        <label className="search-field">
+          <Search size={16} />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="搜索名称、角色或模型…"
+            aria-label="搜索智能体"
+          />
+          {query && (
+            <button type="button" onClick={() => setQuery('')} aria-label="清空搜索">
+              <X size={14} />
+            </button>
+          )}
+        </label>
+      </div>
+
+      {visibleAgents.length === 0 && agents.length > 0 ? (
+        <div className="card">
+          <EmptyState
+            icon={Search}
+            title="没有找到匹配的智能体"
+            description="试试更换关键词，或者暂时切回「全部」看看。"
+            action={
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setQuery('');
+                  setFilter('all');
+                }}
+              >
+                清除筛选
+              </button>
+            }
+          />
+        </div>
+      ) : agents.length === 0 ? (
+        <div className="card">
+          <EmptyState
+            icon={Bot}
+            title="还没有智能体"
+            description="创建第一位 AI 搭档，为它设定角色、模型与可用 Skill。"
+            action={
+              <button type="button" className="btn btn-primary" onClick={openCreate}>
+                <Plus size={16} />
+                创建第一个智能体
+              </button>
+            }
+          />
+        </div>
+      ) : (
+        <div className="agent-grid">
+          {visibleAgents.map((agent) => {
+            const activeTools = agent.tools
+              .map((id) => tools.find((tool) => tool.id === id))
+              .filter((tool): tool is ToolItem => Boolean(tool && tool.enabled));
+            return (
+              <article
+                key={agent.id}
+                className={cn('agent-card', agent.status === 'paused' && 'is-paused')}
+                style={{ '--agent-color': agent.color } as React.CSSProperties}
+              >
+                <div className="agent-card-glow" aria-hidden="true" />
+                <div className="agent-card-top">
+                  <AgentAvatar agent={agent} size="xl" />
+                  <div className="agent-card-id">
+                    <div className="agent-name-row">
+                      <h3>{agent.name}</h3>
+                      <span className={cn('status-pill', agent.status === 'online' ? 'is-online' : 'is-paused')}>
+                        <i />
+                        {agent.status === 'online' ? '在线' : '已暂停'}
+                      </span>
+                    </div>
+                    <p className="agent-role">{agent.role}</p>
+                  </div>
+                  <Switch
+                    checked={agent.status === 'online'}
+                    onChange={(checked) => void toggleStatus(agent, checked)}
+                    label={`${agent.name} 在线状态`}
+                    disabled={togglingId === agent.id}
+                  />
+                </div>
+
+                <p className="agent-description">{agent.description}</p>
+
+                <div className="agent-model-line">
+                  <span className="model-pill">
+                    <Sparkles size={13} />
+                    {MODEL_LABELS[agent.model] || agent.model}
+                  </span>
+                  <span className="temperature-note">温度 {agent.temperature.toFixed(2)}</span>
+                </div>
+
+                <div className="agent-tool-chips">
+                  {activeTools.length > 0 ? (
+                    activeTools.slice(0, 3).map((tool) => {
+                      const ToolIcon = getToolIcon(tool.icon);
+                      return (
+                        <span key={tool.id} className="tool-chip">
+                          <ToolIcon size={13} />
+                          {tool.name}
+                        </span>
+                      );
+                    })
+                  ) : (
+                    <span className="tool-chip is-muted">暂无启用 Skill</span>
+                  )}
+                  {activeTools.length > 3 && <span className="tool-chip is-more">+{activeTools.length - 3}</span>}
+                  {activeTools.length < agent.tools.length && (
+                    <span className="tool-chip is-muted" title="有 Skill 已被全局停用">
+                      {agent.tools.length - activeTools.length} 项已停用
+                    </span>
+                  )}
+                </div>
+
+                <div className="agent-stats-row">
+                  <div>
+                    <strong>{agent.stats.conversations}</strong>
+                    <span>累计对话</span>
+                  </div>
+                  <div>
+                    <strong>{agent.stats.successRate}%</strong>
+                    <span>成功率</span>
+                  </div>
+                  <div>
+                    <strong>{agent.stats.avgResponse}s</strong>
+                    <span>平均响应</span>
+                  </div>
+                </div>
+
+                <div className="agent-card-foot">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-grow"
+                    disabled={agent.status !== 'online' || creatingAgentId === agent.id}
+                    title={agent.status !== 'online' ? '智能体已暂停，恢复在线后即可对话' : undefined}
+                    onClick={() => void startChat(agent.id)}
+                  >
+                    {creatingAgentId === agent.id ? (
+                      <LoaderCircle size={16} className="spin" />
+                    ) : (
+                      <MessageSquarePlus size={16} />
+                    )}
+                    {agent.status === 'online' ? '发起对话' : '已暂停'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => openEdit(agent)}
+                    aria-label={`配置 ${agent.name}`}
+                  >
+                    <Settings2 size={16} />
+                    配置
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+
+          {filter === 'all' && !query.trim() && (
+            <button type="button" className="agent-add-card" onClick={openCreate}>
+              <span className="agent-add-icon">
+                <Plus size={24} />
+              </span>
+              <strong>创建新智能体</strong>
+              <span>给团队再添一位专属搭档</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      <Drawer
+        open={drawerOpen}
+        onClose={closeDrawer}
+        title={editing ? '编辑智能体' : '创建智能体'}
+        subtitle={editing ? '调整模型、Skill 与工作准则，让搭档更贴合你的协作方式。' : '从角色与工作准则开始，把一位新搭档带进团队。'}
+        width="lg"
+        footer={
+          <div className="drawer-footer-row">
+            <div>
+              {editing && (
+                <button
+                  type="button"
+                  className="btn btn-text-danger"
+                  onClick={() => setDeleteTarget(editing)}
+                  disabled={saving}
+                >
+                  <Trash2 size={15} />
+                  删除智能体
+                </button>
+              )}
+            </div>
+            <div className="drawer-footer-actions">
+              <button type="button" className="btn btn-secondary" onClick={closeDrawer} disabled={saving}>
+                取消
+              </button>
+              <button type="submit" form="agent-form" className="btn btn-primary" disabled={saving || !form}>
+                {saving ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}
+                {saving ? '正在保存…' : editing ? '保存修改' : '创建智能体'}
+              </button>
+            </div>
+          </div>
+        }
+      >
+        {form && (
+          <form id="agent-form" className="form-stack" onSubmit={saveAgent}>
+            <div className="agent-form-preview" style={{ '--agent-color': form.color } as React.CSSProperties}>
+              <AgentAvatar color={form.color} icon={form.icon} name={form.name || '新智能体'} size="xl" />
+              <div>
+                <span className="form-preview-kicker">智能体预览</span>
+                <h3>{form.name.trim() || '未命名搭档'}</h3>
+                <p>{form.role.trim() || '为它设定一个清晰的角色'}</p>
+              </div>
+              <span className="preview-online-dot">
+                <i />
+                {editing
+                  ? editing.status === 'online'
+                    ? '当前在线'
+                    : '当前已暂停'
+                  : '创建后在线'}
+              </span>
+            </div>
+
+            <div className="form-section">
+              <div className="form-section-title">
+                <span>01</span>
+                基本信息
+              </div>
+              <div className="form-grid-2">
+                <label className="field">
+                  <span className="field-label">名称 <i>*</i></span>
+                  <input
+                    value={form.name}
+                    onChange={(event) => updateForm('name', event.target.value)}
+                    placeholder="例如：小满"
+                    maxLength={40}
+                    autoFocus
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">角色 <i>*</i></span>
+                  <input
+                    value={form.role}
+                    onChange={(event) => updateForm('role', event.target.value)}
+                    placeholder="例如：内容策划"
+                    maxLength={40}
+                  />
+                </label>
+              </div>
+              <label className="field">
+                <span className="field-label">一句话介绍</span>
+                <input
+                  value={form.description}
+                  onChange={(event) => updateForm('description', event.target.value)}
+                  placeholder="用一句话描述它最擅长帮团队解决什么"
+                  maxLength={240}
+                />
+              </label>
+              <div className="field">
+                <span className="field-label">头像标识</span>
+                <div className="icon-picker" role="group" aria-label="选择头像图标">
+                  {agentIconOptions.map((option) => {
+                    const previewAgent = { name: '', color: form.color, icon: option.id };
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        className={cn('icon-choice', form.icon === option.id && 'is-active')}
+                        onClick={() => updateForm('icon', option.id)}
+                        title={option.label}
+                        aria-label={`${option.label}图标`}
+                        aria-pressed={form.icon === option.id}
+                      >
+                        <AgentAvatar agent={previewAgent as Pick<Agent, 'name' | 'color' | 'icon'>} size="md" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="field">
+                <span className="field-label">主题色</span>
+                <div className="color-picker" role="group" aria-label="选择主题色">
+                  {AGENT_COLORS.map((color) => (
+                    <button
+                      key={color}
+                      type="button"
+                      className={cn('color-choice', form.color === color && 'is-active')}
+                      style={{ background: color }}
+                      onClick={() => updateForm('color', color)}
+                      aria-label={`主题色 ${color}`}
+                      aria-pressed={form.color === color}
+                    >
+                      {form.color === color && <Check size={14} />}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="form-section">
+              <div className="form-section-title">
+                <span>02</span>
+                模型与工作准则
+              </div>
+              <div className="form-grid-2">
+                <label className="field">
+                  <span className="field-label">模型</span>
+                  <span className="select-wrap">
+                    <select value={form.model} onChange={(event) => updateForm('model', event.target.value)}>
+                      {modelOptions.map((model) => (
+                        <option key={model} value={model}>
+                          {MODEL_LABELS[model] || model}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown size={15} />
+                  </span>
+                </label>
+                <label className="field">
+                  <span className="field-label">
+                    创造性 <b>{form.temperature.toFixed(2)}</b>
+                  </span>
+                  <input
+                    className="range-input"
+                    type="range"
+                    min="0"
+                    max="1.2"
+                    step="0.05"
+                    value={form.temperature}
+                    onChange={(event) => updateForm('temperature', Number(event.target.value))}
+                    style={{
+                      background: `linear-gradient(to right, ${form.color} 0%, ${form.color} ${(form.temperature / 1.2) * 100}%, #E4E9E1 ${(form.temperature / 1.2) * 100}%, #E4E9E1 100%)`,
+                    }}
+                  />
+                  <span className="range-scale"><span>更稳定</span><span>更灵活</span></span>
+                </label>
+              </div>
+              <label className="field">
+                <span className="field-label">
+                  System Prompt
+                  <small>定义角色、语气、输出结构与边界</small>
+                </span>
+                <textarea
+                  value={form.systemPrompt}
+                  onChange={(event) => updateForm('systemPrompt', event.target.value)}
+                  placeholder={DEFAULT_PROMPT}
+                  rows={6}
+                />
+              </label>
+            </div>
+
+            <div className="form-section">
+              <div className="form-section-title">
+                <span>03</span>
+                可用 Skill
+                <small>已选 {form.tools.length} 项</small>
+              </div>
+              <div className="tool-check-grid">
+                {tools.map((tool) => {
+                  const ToolIcon = getToolIcon(tool.icon);
+                  const selected = form.tools.includes(tool.id);
+                  return (
+                    <label
+                      key={tool.id}
+                      className={cn('tool-check', selected && 'is-selected', !tool.enabled && 'is-disabled-global')}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        onChange={(event) => {
+                          const checked = event.target.checked;
+                          updateForm(
+                            'tools',
+                            checked ? [...form.tools, tool.id] : form.tools.filter((id) => id !== tool.id),
+                          );
+                        }}
+                      />
+                      <span className="tool-check-icon" style={{ color: tool.accent, background: `${tool.accent}18` }}>
+                        <ToolIcon size={16} />
+                      </span>
+                      <span className="tool-check-copy">
+                        <strong>{tool.name}</strong>
+                        <small>{tool.enabled ? '工作区已启用' : '工作区已停用'}</small>
+                      </span>
+                      <span className="tool-check-box">{selected && <Check size={13} />}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              <p className="form-hint">
+                Skill 处于停用状态时，智能体暂时无法使用它。你可以在「Skill 管理」中统一启用。
+              </p>
+            </div>
+
+            {formError && <div className="form-error-banner">{formError}</div>}
+          </form>
+        )}
+      </Drawer>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={`删除「${deleteTarget?.name || ''}」？`}
+        description="删除后，这位智能体的配置与历史对话会被移除，分配给它的任务会转为未分配。这个操作无法撤销。"
+        confirmLabel={deleting ? '正在删除…' : '删除智能体'}
+        loading={deleting}
+        onConfirm={() => void confirmDelete()}
+        onClose={() => {
+          if (!deleting) setDeleteTarget(null);
+        }}
+      />
+    </div>
+  );
+}

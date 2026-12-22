@@ -1,0 +1,734 @@
+import express from 'express';
+import {
+  addLog,
+  bumpToday,
+  findAgent,
+  findSession,
+  getDb,
+  getStorageInfo,
+  newId,
+  nowIso,
+  publicState,
+  resetDb,
+  saveDb,
+} from './store.js';
+import { generateDemoReply } from './demo.js';
+import { ProviderError, streamFromProvider, testProvider } from './provider.js';
+import {
+  DocumentImportError,
+  decodeImportData,
+  extractDocument,
+  importTitleFromName,
+} from './document-import.js';
+
+export function createApiApp(options = {}) {
+  const app = express();
+
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '40mb' }));
+
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  next();
+});
+
+function replyState(res, extra = {}) {
+  res.json({ ...publicState(), ...extra });
+}
+
+function fail(res, status, message) {
+  res.status(status).json({ error: message });
+}
+
+function cleanText(value, maxLength = 4000) {
+  return String(value ?? '').replace(/\r\n/g, '\n').trim().slice(0, maxLength);
+}
+
+function toNumber(value, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function dayKeyOffset(days) {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function makeSessionTitle(text) {
+  const compact = String(text).replace(/\s+/g, ' ').trim();
+  return compact.length > 22 ? `${compact.slice(0, 22)}…` : compact || '新对话';
+}
+
+function clampTemperature(value, fallback = 0.6) {
+  const n = toNumber(value, fallback);
+  return Math.min(1.5, Math.max(0, Math.round(n * 100) / 100));
+}
+
+function writeEvent(res, event, data) {
+  if (res.writableEnded || res.destroyed) return;
+  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function demoChunks(text) {
+  const chunks = [];
+  let cursor = 0;
+  let size = 3;
+  while (cursor < text.length) {
+    chunks.push(text.slice(cursor, cursor + size));
+    cursor += size;
+    size = size >= 12 ? 8 : size + 1;
+  }
+  return chunks;
+}
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, time: nowIso(), storage: getStorageInfo().dbPath });
+});
+
+app.get('/api/state', (_req, res) => {
+  res.json(publicState());
+});
+
+app.get('/api/host/plugins', async (_req, res) => {
+  if (typeof options.hostPlugins !== 'function') {
+    res.json({
+      available: false,
+      reason: '当前是独立 Web 运行模式。插件管理列表来自 DSH 的插件管理器，请在 DSH 中打开 Agent Bot 工作台。',
+      plugins: [],
+    });
+    return;
+  }
+  try {
+    res.json(await options.hostPlugins());
+  } catch (error) {
+    console.error('[host plugins error]', error);
+    fail(res, 500, '无法读取 DSH 插件列表，请稍后重试。');
+  }
+});
+
+// ───────────────────────────── Agents ─────────────────────────────
+
+app.post('/api/agents', (req, res) => {
+  const db = getDb();
+  const body = req.body || {};
+  const name = cleanText(body.name, 40);
+  const role = cleanText(body.role, 40);
+  if (!name) return fail(res, 400, '请填写智能体名称。');
+  if (!role) return fail(res, 400, '请填写智能体角色。');
+  const validTools = new Set(db.tools.map((tool) => tool.id));
+  const tools = Array.isArray(body.tools) ? body.tools.filter((id) => validTools.has(id)) : [];
+  const agent = {
+    id: newId('agent'),
+    name,
+    role,
+    description: cleanText(body.description, 240) || `专注${role}工作的智能搭档。`,
+    systemPrompt: cleanText(body.systemPrompt, 6000) || `你是${name}，一名专业、可靠的${role}。请先理解用户目标，再给出清晰、可执行的回答。`,
+    model: cleanText(body.model, 100) || db.settings.model,
+    color: /^#[0-9a-fA-F]{6}$/.test(body.color || '') ? body.color : '#5B8FF9',
+    icon: cleanText(body.icon, 40) || 'sparkles',
+    status: 'online',
+    tools,
+    temperature: clampTemperature(body.temperature),
+    createdAt: nowIso(),
+    stats: { conversations: 0, successRate: 100, avgResponse: 1.2, tokens: 0 },
+  };
+  db.agents.push(agent);
+  addLog('info', '新建智能体', `创建智能体「${name}」，角色为${role}。`, { agentId: agent.id, duration: 0.3 });
+  saveDb();
+  replyState(res, { id: agent.id });
+});
+
+app.put('/api/agents/:id', (req, res) => {
+  const db = getDb();
+  const agent = findAgent(req.params.id);
+  if (!agent) return fail(res, 404, '没有找到这个智能体。');
+  const body = req.body || {};
+  const previousStatus = agent.status;
+
+  if (body.name !== undefined) {
+    const name = cleanText(body.name, 40);
+    if (!name) return fail(res, 400, '智能体名称不能为空。');
+    agent.name = name;
+  }
+  if (body.role !== undefined) {
+    const role = cleanText(body.role, 40);
+    if (!role) return fail(res, 400, '智能体角色不能为空。');
+    agent.role = role;
+  }
+  if (body.description !== undefined) agent.description = cleanText(body.description, 240);
+  if (body.systemPrompt !== undefined) agent.systemPrompt = cleanText(body.systemPrompt, 6000);
+  if (body.model !== undefined) agent.model = cleanText(body.model, 100) || db.settings.model;
+  if (body.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(body.color)) agent.color = body.color;
+  if (body.icon !== undefined) agent.icon = cleanText(body.icon, 40) || 'sparkles';
+  if (body.temperature !== undefined) agent.temperature = clampTemperature(body.temperature, agent.temperature);
+  if (body.tools !== undefined) {
+    if (!Array.isArray(body.tools)) return fail(res, 400, '工具列表格式不正确。');
+    const validTools = new Set(db.tools.map((tool) => tool.id));
+    agent.tools = body.tools.filter((id) => validTools.has(id));
+  }
+  if (body.status !== undefined) {
+    if (!['online', 'paused'].includes(body.status)) return fail(res, 400, '智能体状态不正确。');
+    agent.status = body.status;
+  }
+  if (body.status !== undefined && body.status !== previousStatus) {
+    if (agent.status === 'online') {
+      addLog('success', '智能体上线', `「${agent.name}」已恢复在线，可以继续分配任务。`, { agentId: agent.id });
+    } else {
+      addLog('warn', '智能体暂停', `「${agent.name}」已暂停，历史对话仍然保留。`, { agentId: agent.id });
+    }
+  } else {
+    addLog('info', '智能体配置', `${agent.name} 的配置已更新。`, { agentId: agent.id });
+  }
+  saveDb();
+  replyState(res);
+});
+
+app.delete('/api/agents/:id', (req, res) => {
+  const db = getDb();
+  const agent = findAgent(req.params.id);
+  if (!agent) return fail(res, 404, '没有找到这个智能体。');
+  db.agents = db.agents.filter((item) => item.id !== agent.id);
+  db.tasks.forEach((task) => {
+    if (task.agentId === agent.id) task.agentId = null;
+  });
+  db.sessions = db.sessions.filter((session) => session.agentId !== agent.id);
+  addLog('warn', '删除智能体', `已删除智能体「${agent.name}」，相关任务已转为未分配。`);
+  saveDb();
+  replyState(res);
+});
+
+// ───────────────────────────── Tasks ─────────────────────────────
+
+const TASK_STATUSES = ['todo', 'progress', 'done'];
+const TASK_PRIORITIES = ['high', 'medium', 'low'];
+
+function normalizeTaskStatus(value, fallback = 'todo') {
+  return TASK_STATUSES.includes(value) ? value : fallback;
+}
+
+function applyTaskStatus(task, nextStatus, bodyProgress) {
+  const previous = task.status;
+  task.status = nextStatus;
+  if (nextStatus === 'todo') task.progress = 0;
+  else if (nextStatus === 'done') task.progress = 100;
+  else if (bodyProgress !== undefined) task.progress = Math.min(99, Math.max(1, Math.round(toNumber(bodyProgress, 30))));
+  else if (previous !== 'progress') task.progress = Math.max(25, Math.min(60, task.progress || 25));
+  return previous !== nextStatus;
+}
+
+app.post('/api/tasks', (req, res) => {
+  const db = getDb();
+  const body = req.body || {};
+  const title = cleanText(body.title, 120);
+  if (!title) return fail(res, 400, '请填写任务标题。');
+  let agentId = body.agentId || null;
+  if (agentId && !findAgent(agentId)) return fail(res, 400, '所选智能体不存在。');
+  const status = normalizeTaskStatus(body.status, 'todo');
+  const priority = TASK_PRIORITIES.includes(body.priority) ? body.priority : 'medium';
+  const now = nowIso();
+  const task = {
+    id: newId('task'),
+    title,
+    description: cleanText(body.description, 1200),
+    agentId,
+    status,
+    priority,
+    due: /^\d{4}-\d{2}-\d{2}$/.test(body.due || '') ? body.due : dayKeyOffset(2),
+    progress: status === 'done' ? 100 : status === 'progress' ? 30 : 0,
+    tags: Array.isArray(body.tags)
+      ? body.tags
+          .map((tag) => cleanText(tag, 20))
+          .filter(Boolean)
+          .slice(0, 5)
+      : [],
+    createdAt: now,
+    updatedAt: now,
+  };
+  db.tasks.unshift(task);
+  addLog('info', '新建任务', `已创建任务「${title}」。`, { agentId, duration: 0.2 });
+  saveDb();
+  replyState(res, { id: task.id });
+});
+
+app.put('/api/tasks/:id', (req, res) => {
+  const db = getDb();
+  const task = db.tasks.find((item) => item.id === req.params.id);
+  if (!task) return fail(res, 404, '没有找到这个任务。');
+  const body = req.body || {};
+
+  if (body.title !== undefined) {
+    const title = cleanText(body.title, 120);
+    if (!title) return fail(res, 400, '任务标题不能为空。');
+    task.title = title;
+  }
+  if (body.description !== undefined) task.description = cleanText(body.description, 1200);
+  if (body.agentId !== undefined) {
+    if (body.agentId && !findAgent(body.agentId)) return fail(res, 400, '所选智能体不存在。');
+    task.agentId = body.agentId || null;
+  }
+  if (body.priority !== undefined && TASK_PRIORITIES.includes(body.priority)) task.priority = body.priority;
+  if (body.due !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(body.due)) task.due = body.due;
+  if (body.tags !== undefined && Array.isArray(body.tags)) {
+    task.tags = body.tags
+      .map((tag) => cleanText(tag, 20))
+      .filter(Boolean)
+      .slice(0, 5);
+  }
+  let statusChanged = false;
+  if (body.status !== undefined) {
+    const next = normalizeTaskStatus(body.status, task.status);
+    statusChanged = applyTaskStatus(task, next, body.progress);
+  } else if (body.progress !== undefined && task.status === 'progress') {
+    task.progress = Math.min(99, Math.max(1, Math.round(toNumber(body.progress, task.progress))));
+  }
+  task.updatedAt = nowIso();
+
+  const agent = task.agentId ? findAgent(task.agentId) : null;
+  if (statusChanged) {
+    if (task.status === 'done') {
+      addLog('success', '任务完成', `「${task.title}」已交付。`, { agentId: task.agentId, duration: 0.3 });
+      bumpToday(1);
+    } else if (task.status === 'progress') {
+      addLog('info', '任务推进', `「${task.title}」进度更新至 ${task.progress}%。`, {
+        agentId: task.agentId,
+        duration: 0.3,
+      });
+      bumpToday(1);
+    } else {
+      addLog('info', '任务重开', `「${task.title}」已移回待处理。`, { agentId: task.agentId, duration: 0.2 });
+    }
+  } else {
+    addLog('info', '任务更新', `已更新任务「${task.title}」${agent ? `，负责人为${agent.name}` : ''}。`, {
+      agentId: task.agentId,
+      duration: 0.2,
+    });
+  }
+  saveDb();
+  replyState(res);
+});
+
+app.delete('/api/tasks/:id', (req, res) => {
+  const db = getDb();
+  const task = db.tasks.find((item) => item.id === req.params.id);
+  if (!task) return fail(res, 404, '没有找到这个任务。');
+  db.tasks = db.tasks.filter((item) => item.id !== task.id);
+  addLog('info', '删除任务', `已删除任务「${task.title}」。`, { agentId: task.agentId, duration: 0.1 });
+  saveDb();
+  replyState(res);
+});
+
+// ───────────────────────────── Tools ─────────────────────────────
+
+app.put('/api/tools/:id', (req, res) => {
+  const db = getDb();
+  const tool = db.tools.find((item) => item.id === req.params.id);
+  if (!tool) return fail(res, 404, '没有找到这个工具。');
+  if (typeof req.body?.enabled !== 'boolean') return fail(res, 400, '缺少 enabled 状态。');
+  tool.enabled = req.body.enabled;
+  addLog(
+    tool.enabled ? 'info' : 'warn',
+    '工具权限',
+    `${tool.enabled ? '已启用' : '已停用'}「${tool.name}」工具，所有智能体的可用范围已同步更新。`,
+    { duration: 0.2 },
+  );
+  saveDb();
+  replyState(res);
+});
+
+// ───────────────────────────── Documents ─────────────────────────────
+
+app.post('/api/documents', (req, res) => {
+  const db = getDb();
+  const body = req.body || {};
+  const title = cleanText(body.title, 100);
+  if (!title) return fail(res, 400, '请填写文档标题。');
+  const now = nowIso();
+  const document = {
+    id: newId('doc'),
+    title,
+    category: cleanText(body.category, 20) || '其他',
+    content: cleanText(body.content, 200000),
+    source: body.source === 'import' ? 'import' : 'manual',
+    enabled: body.enabled !== false,
+    createdAt: now,
+    updatedAt: now,
+  };
+  db.documents.unshift(document);
+  addLog('info', '知识库更新', `新增文档《${title}》，已完成本地索引。`, { duration: 0.4 });
+  saveDb();
+  replyState(res, { id: document.id });
+});
+
+app.post('/api/documents/import', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const fileName = cleanText(body.name, 260);
+    if (!fileName) return fail(res, 400, '缺少文件名，请重新选择文件。');
+    const buffer = decodeImportData(body.data);
+    const extracted = await extractDocument(fileName, buffer);
+    const title = cleanText(importTitleFromName(fileName), 100) || '导入的文档';
+    const db = getDb();
+    const now = nowIso();
+    const document = {
+      id: newId('doc'),
+      title,
+      category: cleanText(body.category, 20) || '其他',
+      content: extracted.content,
+      source: 'import',
+      importFormat: extracted.label,
+      enabled: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.documents.unshift(document);
+    const detail = extracted.pages
+      ? `，共 ${extracted.pages} 页`
+      : extracted.sheets
+        ? `，共 ${extracted.sheets} 个工作表`
+        : '';
+    addLog(
+      'info',
+      '导入知识文档',
+      `已导入 ${extracted.label} 文档《${title}》（${extracted.content.length} 字${detail}）${extracted.truncated ? '，超出 20 万字上限的内容已截断' : ''}。`,
+      { duration: 0.6 },
+    );
+    saveDb();
+    replyState(res, {
+      id: document.id,
+      import: {
+        title,
+        label: extracted.label,
+        chars: extracted.content.length,
+        truncated: extracted.truncated,
+        ...(extracted.pages ? { pages: extracted.pages } : {}),
+        ...(extracted.sheets ? { sheets: extracted.sheets } : {}),
+      },
+    });
+  } catch (error) {
+    if (error instanceof DocumentImportError) return fail(res, error.status, error.message);
+    console.error('[document import error]', error);
+    return fail(res, 500, '导入文档失败，请稍后重试。');
+  }
+});
+
+app.put('/api/documents/:id', (req, res) => {
+  const db = getDb();
+  const document = db.documents.find((item) => item.id === req.params.id);
+  if (!document) return fail(res, 404, '没有找到这份文档。');
+  const body = req.body || {};
+  if (body.title !== undefined) {
+    const title = cleanText(body.title, 100);
+    if (!title) return fail(res, 400, '文档标题不能为空。');
+    document.title = title;
+  }
+  if (body.category !== undefined) document.category = cleanText(body.category, 20) || '其他';
+  if (body.content !== undefined) document.content = cleanText(body.content, 200000);
+  if (typeof body.enabled === 'boolean') document.enabled = body.enabled;
+  document.updatedAt = nowIso();
+  addLog('info', '知识库更新', `更新文档《${document.title}》，已完成本地索引。`, { duration: 0.5 });
+  saveDb();
+  replyState(res);
+});
+
+app.delete('/api/documents/:id', (req, res) => {
+  const db = getDb();
+  const document = db.documents.find((item) => item.id === req.params.id);
+  if (!document) return fail(res, 404, '没有找到这份文档。');
+  db.documents = db.documents.filter((item) => item.id !== document.id);
+  addLog('warn', '删除文档', `已从知识库移除《${document.title}》。`, { duration: 0.2 });
+  saveDb();
+  replyState(res);
+});
+
+// ───────────────────────────── Sessions & chat ─────────────────────────────
+
+app.post('/api/sessions', (req, res) => {
+  const db = getDb();
+  const agent = findAgent(req.body?.agentId);
+  if (!agent) return fail(res, 400, '请选择一个存在的智能体。');
+  const now = nowIso();
+  const session = {
+    id: newId('session'),
+    agentId: agent.id,
+    title: cleanText(req.body?.title, 80) || '新对话',
+    createdAt: now,
+    updatedAt: now,
+    messages: [],
+  };
+  db.sessions.push(session);
+  addLog('info', '新建对话', `与${agent.name}开启了一段新对话。`, { agentId: agent.id, duration: 0.2 });
+  saveDb();
+  replyState(res, { id: session.id });
+});
+
+app.put('/api/sessions/:id', (req, res) => {
+  const db = getDb();
+  const session = findSession(req.params.id);
+  if (!session) return fail(res, 404, '没有找到这段对话。');
+  if (req.body?.title !== undefined) {
+    const title = cleanText(req.body.title, 80);
+    if (!title) return fail(res, 400, '对话标题不能为空。');
+    session.title = title;
+  }
+  if (req.body?.agentId !== undefined && findAgent(req.body.agentId)) {
+    session.agentId = req.body.agentId;
+  }
+  session.updatedAt = nowIso();
+  saveDb();
+  replyState(res);
+});
+
+app.delete('/api/sessions/:id', (req, res) => {
+  const db = getDb();
+  const session = findSession(req.params.id);
+  if (!session) return fail(res, 404, '没有找到这段对话。');
+  db.sessions = db.sessions.filter((item) => item.id !== session.id);
+  addLog('info', '删除对话', `已删除对话「${session.title}」。`, { agentId: session.agentId, duration: 0.1 });
+  saveDb();
+  replyState(res);
+});
+
+app.post('/api/chat', async (req, res) => {
+  const db = getDb();
+  const session = findSession(req.body?.sessionId);
+  if (!session) return fail(res, 404, '没有找到这段对话，请新建对话后重试。');
+  const agent = findAgent(req.body?.agentId || session.agentId);
+  if (!agent) return fail(res, 404, '这个智能体不存在，可能已被删除。');
+  const content = cleanText(req.body?.content, 8000);
+  if (!content) return fail(res, 400, '请输入要发送的内容。');
+  if (agent.status === 'paused') {
+    return fail(res, 400, `「${agent.name}」当前已暂停，请先在智能体页面恢复在线。`);
+  }
+
+  const now = nowIso();
+  const userMessage = { id: newId('msg'), role: 'user', content, createdAt: now };
+  session.agentId = agent.id;
+  session.messages.push(userMessage);
+  session.updatedAt = now;
+  if (!session.title || session.title === '新对话') session.title = makeSessionTitle(content);
+  bumpToday(1);
+  saveDb();
+
+  res.status(200);
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+  writeEvent(res, 'meta', {
+    sessionId: session.id,
+    agentId: agent.id,
+    title: session.title,
+    userMessage,
+  });
+
+  const startedAt = Date.now();
+  const settings = db.settings || {};
+  const demo = Boolean(settings.demoMode) || !settings.apiKey;
+
+  if (demo) {
+    try {
+      writeEvent(res, 'status', { text: '正在梳理上下文与知识库…' });
+      await sleep(420);
+      const reply = generateDemoReply(agent, content, db.documents);
+      for (const chunk of demoChunks(reply)) {
+        if (res.destroyed) break;
+        writeEvent(res, 'delta', { content: chunk });
+        await sleep(12);
+      }
+      if (!res.destroyed) {
+        const assistantMessage = {
+          id: newId('msg'),
+          role: 'assistant',
+          content: reply,
+          createdAt: nowIso(),
+          demo: true,
+        };
+        session.messages.push(assistantMessage);
+        session.updatedAt = nowIso();
+        const duration = Math.max(0.1, Math.round(((Date.now() - startedAt) / 1000) * 10) / 10);
+        agent.stats.conversations = (agent.stats.conversations || 0) + 1;
+        agent.stats.tokens = (agent.stats.tokens || 0) + Math.max(1, Math.round(reply.length * 1.2));
+        addLog('success', '对话完成', `${agent.name}完成了《${session.title}》的回复。`, {
+          agentId: agent.id,
+          duration,
+        });
+        saveDb();
+        writeEvent(res, 'done', { message: assistantMessage, title: session.title });
+        res.end();
+        return;
+      }
+      res.end();
+      return;
+    } catch (error) {
+      console.error('[demo chat error]', error);
+      if (!res.headersSent) return;
+      writeEvent(res, 'error', { message: '生成回复时出现了一点问题，请重试。' });
+      res.end();
+      return;
+    }
+  }
+
+  let partial = '';
+  try {
+    writeEvent(res, 'status', { text: '正在连接模型服务…' });
+    const reply = await streamFromProvider({
+      agent,
+      session,
+      db,
+      onDelta(delta) {
+        partial += delta;
+        writeEvent(res, 'delta', { content: delta });
+      },
+    });
+    const assistantMessage = {
+      id: newId('msg'),
+      role: 'assistant',
+      content: reply,
+      createdAt: nowIso(),
+      demo: false,
+    };
+    session.messages.push(assistantMessage);
+    session.updatedAt = nowIso();
+    agent.stats.conversations = (agent.stats.conversations || 0) + 1;
+    const duration = Math.max(0.1, Math.round(((Date.now() - startedAt) / 1000) * 10) / 10);
+    agent.stats.avgResponse = Math.round(((agent.stats.avgResponse || 1) * 0.8 + duration * 0.2) * 10) / 10;
+    agent.stats.tokens = (agent.stats.tokens || 0) + Math.max(1, Math.round(reply.length * 1.2));
+    addLog('success', '对话完成', `${agent.name}完成了《${session.title}》的回复，本次由模型服务实时生成。`, {
+      agentId: agent.id,
+      duration,
+    });
+    saveDb();
+    writeEvent(res, 'done', { message: assistantMessage, title: session.title });
+    res.end();
+  } catch (error) {
+    const message = error instanceof ProviderError ? error.message : error?.message || '模型服务暂时不可用。';
+    const duration = Math.max(0.1, Math.round(((Date.now() - startedAt) / 1000) * 10) / 10);
+    const fallbackText = partial.trim()
+      ? `${partial}\n\n> 回复生成中断：${message}`
+      : `模型服务调用失败：${message}`;
+    const assistantMessage = {
+      id: newId('msg'),
+      role: 'assistant',
+      content: fallbackText,
+      createdAt: nowIso(),
+      demo: false,
+      error: true,
+    };
+    session.messages.push(assistantMessage);
+    session.updatedAt = nowIso();
+    addLog('error', '模型调用失败', `${agent.name} · ${session.title}：${message}`, {
+      agentId: agent.id,
+      duration,
+    });
+    saveDb();
+    writeEvent(res, 'error', { message, messageRecord: assistantMessage });
+    res.end();
+  }
+});
+
+// ───────────────────────────── Settings & maintenance ─────────────────────────────
+
+app.put('/api/settings', (req, res) => {
+  const db = getDb();
+  const body = req.body || {};
+  const settings = db.settings;
+  const previousProvider = settings.provider;
+  const previousDemo = settings.demoMode;
+  if (body.workspaceName !== undefined) {
+    const value = cleanText(body.workspaceName, 30);
+    if (!value) return fail(res, 400, '工作区名称不能为空。');
+    settings.workspaceName = value;
+  }
+  if (body.workspaceTagline !== undefined) settings.workspaceTagline = cleanText(body.workspaceTagline, 80);
+  if (body.ownerName !== undefined) settings.ownerName = cleanText(body.ownerName, 20) || '管理员';
+  if (body.provider !== undefined) {
+    if (!['deepseek', 'openai', 'custom'].includes(body.provider)) return fail(res, 400, '模型服务类型不正确。');
+    settings.provider = body.provider;
+  }
+  if (body.baseUrl !== undefined) {
+    const value = cleanText(body.baseUrl, 300).replace(/\/+$/, '');
+    if (!/^https?:\/\//i.test(value)) return fail(res, 400, 'API 地址需要以 http:// 或 https:// 开头。');
+    settings.baseUrl = value;
+  }
+  if (body.model !== undefined) {
+    const value = cleanText(body.model, 100);
+    if (!value) return fail(res, 400, '默认模型不能为空。');
+    settings.model = value;
+  }
+  if (typeof body.demoMode === 'boolean') settings.demoMode = body.demoMode;
+  if (body.clearApiKey === true) settings.apiKey = '';
+  if (typeof body.apiKey === 'string' && body.apiKey.trim()) settings.apiKey = body.apiKey.trim().slice(0, 500);
+
+  const serviceChanged =
+    settings.provider !== previousProvider ||
+    settings.demoMode !== previousDemo ||
+    typeof body.apiKey === 'string' && body.apiKey.trim() ||
+    body.clearApiKey === true;
+  addLog(
+    'info',
+    '工作区设置',
+    serviceChanged ? '已更新模型服务与运行设置。' : '已更新工作区基础信息。',
+    { duration: 0.2 },
+  );
+  saveDb();
+  replyState(res);
+});
+
+app.post('/api/settings/test', async (req, res) => {
+  const db = getDb();
+  const body = req.body || {};
+  const current = db.settings;
+  const candidate = {
+    ...current,
+    provider: ['deepseek', 'openai', 'custom'].includes(body.provider) ? body.provider : current.provider,
+    baseUrl: cleanText(body.baseUrl, 300) || current.baseUrl,
+    model: cleanText(body.model, 100) || current.model,
+    demoMode: typeof body.demoMode === 'boolean' ? body.demoMode : current.demoMode,
+    apiKey: typeof body.apiKey === 'string' && body.apiKey.trim() ? body.apiKey.trim() : current.apiKey,
+  };
+  if (body.clearApiKey === true && !(typeof body.apiKey === 'string' && body.apiKey.trim())) candidate.apiKey = '';
+  try {
+    const result = await testProvider(candidate);
+    res.json(result);
+  } catch (error) {
+    if (error instanceof ProviderError) return fail(res, error.status || 502, error.message);
+    console.error('[settings test error]', error);
+    return fail(res, 500, '连接测试失败，请稍后重试。');
+  }
+});
+
+app.post('/api/reset', (_req, res) => {
+  const db = resetDb({ preserveSettings: true });
+  addLog('info', '工作区重置', '演示数据已恢复为初始状态，模型服务配置保持不变。', { duration: 0.4 });
+  saveDb();
+  replyState(res);
+});
+
+app.use('/api', (_req, res) => {
+  fail(res, 404, '接口不存在。');
+});
+
+  app.use((error, _req, res, _next) => {
+    if (error?.type === 'entity.parse.failed') {
+      return fail(res, 400, '请求数据格式不正确。');
+    }
+    if (error?.type === 'entity.too.large') {
+      return fail(res, 413, '提交的内容太大了，请缩减后再试。');
+    }
+    console.error('[server error]', error);
+    if (res.headersSent) return res.end();
+    return fail(res, 500, '服务暂时不可用，请稍后重试。');
+  });
+
+  return app;
+}

@@ -1,0 +1,56 @@
+import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
+import { ArrowLeft, Compass } from 'lucide-react';
+import { Layout } from './components/Layout';
+import { ChatPage } from './pages/Chat';
+import { AgentsPage } from './pages/Agents';
+import { KnowledgePage } from './pages/Knowledge';
+import { LogsPage } from './pages/Logs';
+import { OverviewPage } from './pages/Overview';
+import { PluginsPage } from './pages/Plugins';
+import { SettingsPage } from './pages/Settings';
+import { TasksPage } from './pages/Tasks';
+import { ToolsPage } from './pages/Tools';
+
+function NotFoundPage() {
+  return (
+    <div className="not-found-page">
+      <div className="not-found-icon">
+        <Compass size={30} strokeWidth={1.7} />
+      </div>
+      <span className="eyebrow">404 · LOST IN WORKSPACE</span>
+      <h1>这条路径还没有被探索过。</h1>
+      <p>你访问的页面不存在，可能是链接写错了，或者它已经搬到了别处。</p>
+      <Link to="/" className="btn btn-primary">
+        <ArrowLeft size={16} />
+        回到工作台概览
+      </Link>
+    </div>
+  );
+}
+
+export function AppRoutes() {
+  return (
+    <Routes>
+      <Route element={<Layout />}>
+        <Route index element={<OverviewPage />} />
+        <Route path="agents" element={<AgentsPage />} />
+        <Route path="chat" element={<ChatPage />} />
+        <Route path="tasks" element={<TasksPage />} />
+        <Route path="tools" element={<ToolsPage />} />
+        <Route path="plugins" element={<PluginsPage />} />
+        <Route path="knowledge" element={<KnowledgePage />} />
+        <Route path="logs" element={<LogsPage />} />
+        <Route path="settings" element={<SettingsPage />} />
+        <Route path="*" element={<NotFoundPage />} />
+      </Route>
+    </Routes>
+  );
+}
+
+export function App() {
+  return (
+    <BrowserRouter>
+      <AppRoutes />
+    </BrowserRouter>
+  );
+}

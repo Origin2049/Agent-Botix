@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Agent Bot workbench",
+    "description": "A dedicated main-panel workbench for your AI agent team: overview, agents, streaming chat, tasks, tools, knowledge, logs, and local settings. Open it from the Agent Bot workbench icon in the sidebar. Data starts with sample content and is stored under DSH_HOME/agent-bot-workbench; demo mode works without an API key. Tool entries configure permissions only — no external tool executor is included, and DSH's own agent or settings are not modified."
+  }
+}

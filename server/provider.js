@@ -1,0 +1,210 @@
+export class ProviderError extends Error {
+  constructor(message, status = 502) {
+    super(message);
+    this.name = 'ProviderError';
+    this.status = status;
+  }
+}
+
+function buildEndpoint(baseUrl) {
+  const base = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (!base) throw new ProviderError('请先填写模型服务的 API 地址。', 400);
+  if (/\/chat\/completions$/i.test(base)) return base;
+  return `${base}/chat/completions`;
+}
+
+function buildSystemPrompt(agent, db) {
+  const toolMap = new Map((db.tools || []).map((tool) => [tool.id, tool]));
+  const toolNames = (agent.tools || [])
+    .map((id) => toolMap.get(id))
+    .filter((tool) => tool && tool.enabled)
+    .map((tool) => tool.name);
+  const docs = (db.documents || []).filter((doc) => doc.enabled);
+  let knowledge = '';
+  if (docs.length) {
+    const budget = 8000;
+    let used = 0;
+    const chunks = [];
+    for (const doc of docs) {
+      const content = String(doc.content || '').trim();
+      if (!content) continue;
+      const piece = `### ${doc.title}\n${content.slice(0, Math.max(0, Math.min(2400, budget - used)))}`;
+      if (used + piece.length > budget) break;
+      chunks.push(piece);
+      used += piece.length;
+    }
+    if (chunks.length) {
+      knowledge = `\n\n以下是工作区已启用的知识库文档，请优先参考其中的事实与品牌规范；如果文档中没有答案，请明确说明：\n\n${chunks.join('\n\n')}`;
+    }
+  }
+  const toolLine = toolNames.length
+    ? `\n\n当前智能体可使用的工具（仅用于说明需要时，不要声称已执行未发生的操作）：${toolNames.join('、')}。`
+    : '';
+  return `${agent.systemPrompt || `你是${agent.name}，担任${agent.role}。`}${toolLine}${knowledge}`;
+}
+
+export function buildMessages(agent, session, db) {
+  const history = (session.messages || [])
+    .filter((message) => !message.error && (message.role === 'user' || message.role === 'assistant'))
+    .slice(-20)
+    .map((message) => ({ role: message.role, content: message.content }));
+  return [{ role: 'system', content: buildSystemPrompt(agent, db) }, ...history];
+}
+
+function explainHttpError(status, rawBody) {
+  let detail = '';
+  try {
+    const data = JSON.parse(rawBody);
+    detail = data?.error?.message || data?.message || '';
+  } catch {
+    detail = String(rawBody || '').slice(0, 180);
+  }
+  let summary;
+  if (status === 401 || status === 403) summary = 'API Key 无效或没有访问该模型的权限';
+  else if (status === 404) summary = '接口地址或模型名称不正确';
+  else if (status === 429) summary = '请求过于频繁，或账户额度不足';
+  else if (status >= 500) summary = '模型服务暂时不可用';
+  else summary = '模型服务返回了错误';
+  return detail ? `${summary}：${detail}` : summary;
+}
+
+export async function streamFromProvider({ agent, session, db, onDelta }) {
+  const settings = db.settings || {};
+  const apiKey = settings.apiKey || '';
+  if (!apiKey) {
+    throw new ProviderError('尚未配置 API Key。请前往「设置 → 模型服务」填写密钥，或开启演示模式。', 400);
+  }
+  const endpoint = buildEndpoint(settings.baseUrl);
+  const body = {
+    model: agent.model || settings.model,
+    messages: buildMessages(agent, session, db),
+    temperature: typeof agent.temperature === 'number' ? agent.temperature : 0.6,
+    stream: true,
+  };
+
+  let response;
+  try {
+    response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(90_000),
+    });
+  } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      throw new ProviderError('模型服务响应超时，请稍后重试。', 504);
+    }
+    throw new ProviderError(`无法连接模型服务：${error?.cause?.message || error?.message || '网络错误'}`, 502);
+  }
+
+  if (!response.ok) {
+    const raw = await response.text().catch(() => '');
+    throw new ProviderError(explainHttpError(response.status, raw), response.status);
+  }
+  if (!response.body) throw new ProviderError('模型服务没有返回内容流。', 502);
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let content = '';
+  let finished = false;
+
+  const consumeLine = (line) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) return;
+    const data = trimmed.slice(5).trim();
+    if (!data || data === '[DONE]') {
+      if (data === '[DONE]') finished = true;
+      return;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (parsed?.error?.message) throw new ProviderError(`模型服务错误：${parsed.error.message}`, 502);
+    const delta = parsed?.choices?.[0]?.delta?.content ?? parsed?.choices?.[0]?.message?.content;
+    if (typeof delta === 'string' && delta.length) {
+      content += delta;
+      onDelta(delta);
+    }
+  };
+
+  try {
+    while (!finished) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newlineIndex;
+      while ((newlineIndex = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, newlineIndex).replace(/\r$/, '');
+        buffer = buffer.slice(newlineIndex + 1);
+        consumeLine(line);
+        if (finished) break;
+      }
+    }
+    if (buffer.trim()) consumeLine(buffer);
+  } catch (error) {
+    if (error instanceof ProviderError) throw error;
+    throw new ProviderError(`读取模型回复时中断：${error?.message || '连接异常'}`, 502);
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (!content.trim()) throw new ProviderError('模型没有返回文本内容，请检查模型配置后重试。', 502);
+  return content;
+}
+
+export async function testProvider(settings) {
+  if (settings.demoMode) {
+    return {
+      ok: true,
+      demo: true,
+      latency: 0,
+      message: '演示模式运行中，无需外部模型连接。',
+    };
+  }
+  if (!settings.apiKey) throw new ProviderError('请先填写 API Key，或开启演示模式。', 400);
+  const endpoint = buildEndpoint(settings.baseUrl);
+  const startedAt = Date.now();
+  let response;
+  try {
+    response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${settings.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: settings.model,
+        messages: [{ role: 'user', content: '请只回复：ok' }],
+        max_tokens: 8,
+        temperature: 0,
+        stream: false,
+      }),
+      signal: AbortSignal.timeout(25_000),
+    });
+  } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      throw new ProviderError('连接超时（25 秒），请检查网络或接口地址。', 504);
+    }
+    throw new ProviderError(`无法连接模型服务：${error?.cause?.message || error?.message || '网络错误'}`, 502);
+  }
+  if (!response.ok) {
+    const raw = await response.text().catch(() => '');
+    throw new ProviderError(explainHttpError(response.status, raw), response.status);
+  }
+  const data = await response.json().catch(() => null);
+  if (!data) throw new ProviderError('接口返回了无法解析的内容，请确认它兼容 OpenAI Chat Completions 协议。', 502);
+  if (data?.error?.message) throw new ProviderError(`模型服务错误：${data.error.message}`, 502);
+  return {
+    ok: true,
+    demo: false,
+    latency: Date.now() - startedAt,
+    message: `连接成功，模型「${settings.model}」响应正常。`,
+  };
+}

@@ -1,0 +1,85 @@
+{
+  "name": "agent-bot-workbench",
+  "private": true,
+  "version": "1.2.0",
+  "type": "module",
+  "description": "Agent Bot 工作台 — 本地优先的多智能体协作与运营控制台，可作为 DSH 主面板插件运行",
+  "main": "./dsh/host.js",
+  "exports": {
+    ".": "./dsh/host.js",
+    "./client": "./dsh/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dsh/",
+    "server/",
+    "src/",
+    "dist/",
+    "public/",
+    "scripts/",
+    "docs/",
+    "locale/",
+    "index.html",
+    "cordis.patch.yml",
+    "icon.svg",
+    "README.md",
+    "start-workbench.cmd",
+    "start-workbench.ps1",
+    "vite.config.ts",
+    "tsconfig.json"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  },
+  "scripts": {
+    "dev": "concurrently -k -n SERVER,WEB -c green,cyan \"node --watch server/index.js\" \"vite --host 127.0.0.1\"",
+    "build": "tsc --noEmit && vite build && node scripts/build-dsh-client.mjs",
+    "build:dsh": "node scripts/build-dsh-client.mjs",
+    "check": "tsc --noEmit",
+    "test:dsh": "node scripts/verify-dsh-host.mjs",
+    "start": "node server/index.js",
+    "preview": "vite preview --host 127.0.0.1"
+  },
+  "dependencies": {
+    "@fontsource-variable/manrope": "^5.2.8",
+    "@fontsource-variable/noto-sans-sc": "^5.2.8",
+    "express": "^4.21.2",
+    "lucide-react": "^0.468.0",
+    "mammoth": "^1.13.1",
+    "pdf-parse": "1.1.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-markdown": "^9.0.3",
+    "react-router-dom": "^7.1.1",
+    "recharts": "^2.15.0",
+    "remark-gfm": "^4.0.0",
+    "xlsx": "0.18.5"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.3",
+    "@types/react-dom": "^19.0.2",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "esbuild": "^0.25.0",
+    "postcss": "^8.5.35",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
+  },
+  "engines": {
+    "node": ">=20",
+    "dsh": "^0.3.0-rc.4"
+  }
+}

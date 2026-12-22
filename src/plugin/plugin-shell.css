@@ -1,0 +1,120 @@
+/*
+ * Unscoped shell rules for the DSH main-panel embedding. Everything else from
+ * the workbench stylesheet is scoped under `.abw-root` and its width media
+ * queries are rewritten to `@container abw (...)` at build time.
+ */
+
+.abw-host {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding-top: 0;
+  background: #f3f5ef;
+  color-scheme: light;
+  container-type: inline-size;
+  container-name: abw;
+  isolation: isolate;
+}
+
+.abw-root {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  overflow: hidden;
+  --font-sans: var(--dsw-font-family, 'Manrope Variable', 'Noto Sans SC Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif);
+  --font-display: var(--dsw-font-family, 'Manrope Variable', 'Noto Sans SC Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif);
+  color: #15261e;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.55;
+  background: #f3f5ef;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Windows already pads `.frame` for its caption row. Only the macOS entry
+ * pages need their own top clearance below the window's top strip. */
+html[data-platform='darwin'] .abw-host {
+  padding-top: var(--dsh-frame-top-clearance, 48px);
+}
+
+.abw-root *,
+.abw-root *::before,
+.abw-root *::after {
+  box-sizing: border-box;
+}
+
+.abw-portal-layer {
+  display: contents;
+}
+
+.abw-root .app-shell {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.abw-root .sidebar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  height: 100%;
+}
+
+.abw-root .app-main {
+  display: flex;
+  flex-direction: column;
+  width: auto;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  margin-left: var(--sidebar-width);
+  overflow: hidden;
+}
+
+.abw-root .topbar {
+  flex: 0 0 auto;
+}
+
+.abw-root .page-content {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.abw-root .page-content.chat-content {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.abw-root .not-found-page {
+  height: 100%;
+  min-height: 0;
+}
+
+.abw-root .boot-screen {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+@container abw (max-width: 880px) {
+  .abw-root .app-main {
+    margin-left: 0;
+  }
+}

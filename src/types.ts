@@ -1,0 +1,206 @@
+export type AgentStatus = 'online' | 'paused';
+
+export interface AgentStats {
+  conversations: number;
+  successRate: number;
+  avgResponse: number;
+  tokens: number;
+}
+
+export interface Agent {
+  id: string;
+  name: string;
+  role: string;
+  description: string;
+  systemPrompt: string;
+  model: string;
+  color: string;
+  icon: string;
+  status: AgentStatus;
+  tools: string[];
+  temperature: number;
+  createdAt: string;
+  stats: AgentStats;
+}
+
+export type TaskStatus = 'todo' | 'progress' | 'done';
+export type TaskPriority = 'high' | 'medium' | 'low';
+
+export interface TaskItem {
+  id: string;
+  title: string;
+  description: string;
+  agentId: string | null;
+  status: TaskStatus;
+  priority: TaskPriority;
+  due: string;
+  progress: number;
+  tags: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ToolItem {
+  id: string;
+  name: string;
+  description: string;
+  category: 'research' | 'data' | 'creative' | 'automation' | 'productivity' | 'system' | string;
+  icon: string;
+  enabled: boolean;
+  calls: number;
+  accent: string;
+}
+
+export interface KBDocument {
+  id: string;
+  title: string;
+  category: string;
+  content: string;
+  source: 'manual' | 'import';
+  importFormat?: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+  demo?: boolean;
+  error?: boolean;
+}
+
+export interface ChatSession {
+  id: string;
+  agentId: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: ChatMessage[];
+}
+
+export type LogLevel = 'info' | 'success' | 'warn' | 'error';
+
+export interface LogEntry {
+  id: string;
+  level: LogLevel;
+  event: string;
+  message: string;
+  agentId: string | null;
+  duration: number | null;
+  createdAt: string;
+}
+
+export interface Settings {
+  workspaceName: string;
+  workspaceTagline: string;
+  ownerName: string;
+  provider: 'deepseek' | 'openai' | 'custom';
+  baseUrl: string;
+  model: string;
+  demoMode: boolean;
+  hasApiKey: boolean;
+  apiKeyHint: string;
+}
+
+export interface DailyMetric {
+  date: string;
+  runs: number;
+}
+
+export interface AppState {
+  settings: Settings;
+  agents: Agent[];
+  tasks: TaskItem[];
+  tools: ToolItem[];
+  documents: KBDocument[];
+  sessions: ChatSession[];
+  logs: LogEntry[];
+  metrics: { daily: DailyMetric[] };
+  seededAt: string | null;
+}
+
+export type StateResponse = AppState & { id?: string };
+
+export interface ImportDocumentResponse extends StateResponse {
+  import: {
+    title: string;
+    label: string;
+    chars: number;
+    truncated: boolean;
+    pages?: number;
+    sheets?: number;
+  };
+}
+
+export interface HostPluginInfo {
+  name: string;
+  title: string;
+  description: string;
+  version?: string;
+  enabled: boolean;
+  installed: boolean;
+  official: boolean;
+  rowCount?: number;
+  error?: string;
+}
+
+export interface HostPluginsResponse {
+  available: boolean;
+  reason?: string;
+  plugins: HostPluginInfo[];
+  refreshedAt?: string;
+}
+
+export const TASK_COLUMNS: Array<{
+  id: TaskStatus;
+  label: string;
+  hint: string;
+  color: string;
+}> = [
+  { id: 'todo', label: '待处理', hint: '等待开始', color: '#8A9690' },
+  { id: 'progress', label: '进行中', hint: '智能体正在推进', color: '#E69C42' },
+  { id: 'done', label: '已完成', hint: '已交付的结果', color: '#38A278' },
+];
+
+export const PRIORITY_LABELS: Record<TaskPriority, string> = {
+  high: '高优先级',
+  medium: '中优先级',
+  low: '低优先级',
+};
+
+export const PROVIDER_PRESETS: Record<
+  'deepseek' | 'openai' | 'custom',
+  { label: string; description: string; baseUrl: string; model: string }
+> = {
+  deepseek: {
+    label: 'DeepSeek',
+    description: '性价比出色的中文推理与对话模型',
+    baseUrl: 'https://api.deepseek.com',
+    model: 'deepseek-chat',
+  },
+  openai: {
+    label: 'OpenAI',
+    description: '兼容标准 OpenAI Chat Completions 协议',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4o-mini',
+  },
+  custom: {
+    label: '自定义接口',
+    description: '连接自建网关、Ollama 或其他兼容服务',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    model: '',
+  },
+};
+
+export const MODEL_LABELS: Record<string, string> = {
+  'deepseek-chat': 'DeepSeek Chat',
+  'deepseek-reasoner': 'DeepSeek Reasoner',
+  'gpt-4o': 'GPT-4o',
+  'gpt-4o-mini': 'GPT-4o mini',
+  'claude-sonnet-4-5': 'Claude Sonnet 4.5',
+};
+
+export const DOCUMENT_CATEGORIES = ['品牌', '研究', '产品', '运营', '其他'];
