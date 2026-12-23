@@ -115,10 +115,11 @@ export function Sidebar({ open, onClose }: SidebarProps) {
           {agents.map((agent) => (
             <Link
               key={agent.id}
-              to={`/agents?edit=${agent.id}`}
+              to={`/chat?agent=${encodeURIComponent(agent.id)}`}
               className="sidebar-member"
               onClick={onClose}
-              title={`查看 ${agent.name} · ${agent.role} 的配置`}
+              title={`和 ${agent.name} · ${agent.role} 聊天`}
+              aria-label={`和 ${agent.name} · ${agent.role} 聊天`}
             >
               <span
                 className="sidebar-member-avatar"

@@ -281,19 +281,47 @@ function ChatPageInner({ state }: { state: AppState }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const skipFirstAutoScroll = useRef(true);
+  const requestedAgentRef = useRef<string | null>(null);
 
   const { sessions, agents, tools, documents, settings, tools: allTools } = state;
   const rawSessionId = searchParams.get('session');
+  const requestedAgentId = searchParams.get('agent');
   const sortedSessions = useMemo(
     () => [...sessions].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()),
     [sessions],
   );
   const activeSession =
     sortedSessions.find((session) => session.id === rawSessionId) ||
-    (!rawSessionId ? sortedSessions[0] || null : null);
+    (!rawSessionId
+      ? requestedAgentId
+        ? sortedSessions.find((session) => session.agentId === requestedAgentId) || null
+        : sortedSessions[0] || null
+      : null);
   const activeAgent = activeSession ? agents.find((agent) => agent.id === activeSession.agentId) || null : null;
 
   useEffect(() => {
+    if (!requestedAgentId) requestedAgentRef.current = null;
+    if (!rawSessionId && requestedAgentId) {
+      const target = agents.find((agent) => agent.id === requestedAgentId);
+      if (!target) {
+        const next = new URLSearchParams(searchParams);
+        next.delete('agent');
+        setSearchParams(next, { replace: true });
+        return;
+      }
+      const latest = sortedSessions.find((session) => session.agentId === requestedAgentId);
+      if (latest) {
+        const next = new URLSearchParams(searchParams);
+        next.set('session', latest.id);
+        next.delete('agent');
+        setSearchParams(next, { replace: true });
+        return;
+      }
+      if (requestedAgentRef.current === requestedAgentId) return;
+      requestedAgentRef.current = requestedAgentId;
+      void startChat(requestedAgentId);
+      return;
+    }
     if (!rawSessionId && sortedSessions[0]) {
       const next = new URLSearchParams(searchParams);
       next.set('session', sortedSessions[0].id);
@@ -304,8 +332,17 @@ function ChatPageInner({ state }: { state: AppState }) {
       else next.delete('session');
       setSearchParams(next, { replace: true });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rawSessionId, sessions]);
+  }, [
+    agents,
+    creatingAgentId,
+    rawSessionId,
+    requestedAgentId,
+    searchParams,
+    sessions,
+    setSearchParams,
+    sortedSessions,
+    startChat,
+  ]);
 
   useEffect(() => {
     if (!activeSession) {
