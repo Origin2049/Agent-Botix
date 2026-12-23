@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createSeed, localDateKey } from './seed.js';
 import { ensureCollaborationState } from './workgroups.js';
+import { ensureCapabilityState } from './capabilities.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DATA_DIR = path.join(__dirname, '..', 'data');
@@ -96,6 +97,7 @@ export function nowIso() {
 export function publicState() {
   const current = ensureDb();
   if (ensureCollaborationState(current)) saveDb();
+  if (ensureCapabilityState(current)) saveDb();
   const { apiKey = '', ...settings } = current.settings || {};
   return {
     settings: {
@@ -106,6 +108,7 @@ export function publicState() {
     agents: current.agents,
     tasks: current.tasks,
     tools: current.tools,
+    managedPlugins: current.managedPlugins || [],
     documents: current.documents,
     sessions: current.sessions,
     logs: current.logs,
@@ -163,4 +166,5 @@ export function handleMissingDbField() {
     saveDb();
   }
   if (ensureCollaborationState(current)) saveDb();
+  if (ensureCapabilityState(current)) saveDb();
 }

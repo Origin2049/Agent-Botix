@@ -2,7 +2,9 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import JSZip from 'jszip';
 import { apply, API_PREFIX } from '../dsh/host.js';
+import { buildCapabilityPromptSection } from '../server/capabilities.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-bot-dsh-host-'));
 let route;
@@ -129,6 +131,59 @@ console.log(
   waitingGroup.roundInBatch,
   waitingGroup.batchesApproved,
   waitingGroup.rounds.at(-1).batch,
+);
+
+const capabilityZip = new JSZip();
+capabilityZip.file(
+  'weekly-digest/SKILL.md',
+  '---\nname: weekly-digest\ndescription: 生成团队周报。\n---\n\n# Weekly digest\n\n只输出可核对的结论与行动项。',
+);
+capabilityZip.file('weekly-digest/reference.md', '周报模板');
+capabilityZip.file(
+  'demo-toolkit/package.json',
+  JSON.stringify({
+    name: 'demo-toolkit',
+    version: '1.0.0',
+    description: 'Demo workspace plugin',
+    dsh: { bundle: { patch: './cordis.patch.yml' } },
+  }),
+);
+capabilityZip.file('demo-toolkit/cordis.patch.yml', '- insert: []\n');
+capabilityZip.file('demo-toolkit/locale/zh.json', JSON.stringify({ meta: { title: '演示工具箱', description: '受插件管理控制' } }));
+const capabilityBuffer = await capabilityZip.generateAsync({ type: 'nodebuffer' });
+const importResponse = await fetch(`${base}/api/capabilities/import`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ source: 'zip', fileName: 'demo-pack.zip', data: capabilityBuffer.toString('base64') }),
+});
+const imported = await importResponse.json();
+const importedSkill = imported.tools.find((tool) => tool.id === 'skill-weekly-digest');
+const importedPlugin = imported.managedPlugins.find((plugin) => plugin.id === 'plugin-demo-toolkit');
+console.log(
+  'capability import',
+  importResponse.status,
+  imported.import?.skills.length,
+  imported.import?.plugins.length,
+  importedSkill?.name,
+  importedPlugin?.title,
+);
+const noSkillAgent = { ...imported.agents.find((agent) => agent.id === 'agent-content'), tools: [] };
+const withSkillAgent = { ...noSkillAgent, tools: [importedSkill.id] };
+console.log(
+  'capability allow-list',
+  buildCapabilityPromptSection(imported, withSkillAgent).includes('只输出可核对的结论与行动项'),
+  buildCapabilityPromptSection(imported, noSkillAgent).includes('只输出可核对的结论与行动项') === false,
+  buildCapabilityPromptSection(imported, withSkillAgent).includes('演示工具箱'),
+);
+await fetch(`${base}/api/managed-plugins/${importedPlugin.id}`, {
+  method: 'PUT',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ enabled: false }),
+});
+const afterPluginOff = await (await fetch(`${base}/api/state`)).json();
+console.log(
+  'capability plugin off',
+  buildCapabilityPromptSection(afterPluginOff, withSkillAgent).includes('演示工具箱') === false,
 );
 
 await new Promise((resolve) => server.close(resolve));

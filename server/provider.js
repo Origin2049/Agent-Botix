@@ -1,3 +1,5 @@
+import { buildCapabilityPromptSection } from './capabilities.js';
+
 export class ProviderError extends Error {
   constructor(message, status = 502) {
     super(message);
@@ -14,11 +16,6 @@ function buildEndpoint(baseUrl) {
 }
 
 function buildSystemPrompt(agent, db) {
-  const toolMap = new Map((db.tools || []).map((tool) => [tool.id, tool]));
-  const toolNames = (agent.tools || [])
-    .map((id) => toolMap.get(id))
-    .filter((tool) => tool && tool.enabled)
-    .map((tool) => tool.name);
   const docs = (db.documents || []).filter((doc) => doc.enabled);
   let knowledge = '';
   if (docs.length) {
@@ -37,10 +34,8 @@ function buildSystemPrompt(agent, db) {
       knowledge = `\n\n以下是工作区已启用的知识库文档，请优先参考其中的事实与品牌规范；如果文档中没有答案，请明确说明：\n\n${chunks.join('\n\n')}`;
     }
   }
-  const toolLine = toolNames.length
-    ? `\n\n当前智能体可使用的工具（仅用于说明需要时，不要声称已执行未发生的操作）：${toolNames.join('、')}。`
-    : '';
-  return `${agent.systemPrompt || `你是${agent.name}，担任${agent.role}。`}${toolLine}${knowledge}`;
+  const capabilities = buildCapabilityPromptSection(db, agent);
+  return `${agent.systemPrompt || `你是${agent.name}，担任${agent.role}。`}${capabilities}${knowledge}`;
 }
 
 export function buildMessages(agent, session, db) {

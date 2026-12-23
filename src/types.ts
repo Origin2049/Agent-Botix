@@ -50,6 +50,33 @@ export interface ToolItem {
   enabled: boolean;
   calls: number;
   accent: string;
+  source?: 'zip' | 'github';
+  sourceLabel?: string;
+  sourceUrl?: string;
+  importedAt?: string;
+  instructions?: string;
+  fileCount?: number;
+  importBatch?: string;
+  storagePath?: string;
+}
+
+export interface ManagedPlugin {
+  id: string;
+  packageName: string;
+  title: string;
+  description: string;
+  version: string;
+  enabled: boolean;
+  accent?: string;
+  source: 'zip' | 'github';
+  sourceLabel: string;
+  sourceUrl?: string;
+  importedAt: string;
+  manifestPath: string;
+  format: string;
+  fileCount?: number;
+  importBatch?: string;
+  storagePath?: string;
 }
 
 export interface KBDocument {
@@ -177,6 +204,7 @@ export interface AppState {
   agents: Agent[];
   tasks: TaskItem[];
   tools: ToolItem[];
+  managedPlugins: ManagedPlugin[];
   documents: KBDocument[];
   sessions: ChatSession[];
   workgroups: WorkGroup[];
@@ -196,6 +224,23 @@ export interface ImportDocumentResponse extends StateResponse {
     pages?: number;
     sheets?: number;
   };
+}
+
+export interface CapabilityImportSummary {
+  source: 'zip' | 'github';
+  sourceLabel: string;
+  sourceUrl?: string;
+  skills: Array<{ id: string; name: string; description: string; updated: boolean }>;
+  plugins: Array<{ id: string; title: string; version: string; updated: boolean }>;
+  files: number;
+  bytes: number;
+  ignoredFiles: number;
+  storagePath?: string;
+  github?: { owner: string; repo: string; ref: string };
+}
+
+export interface ImportCapabilityResponse extends StateResponse {
+  import: CapabilityImportSummary;
 }
 
 export interface HostPluginInfo {

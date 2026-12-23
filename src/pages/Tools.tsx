@@ -10,16 +10,19 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Upload,
   X,
 } from 'lucide-react';
 import { api } from '../api';
+import { CapabilityImportDrawer } from '../components/CapabilityImportDrawer';
 import { EmptyState } from '../components/EmptyState';
+import { ConfirmDialog } from '../components/Overlays';
 import { PageHeader } from '../components/PageHeader';
 import { Switch } from '../components/Switch';
 import { getToolIcon } from '../icons';
 import { useApp } from '../state';
 import { useToast } from '../toast';
-import { cn, formatNumber } from '../utils';
+import { cn, formatNumber, relativeTime } from '../utils';
 
 const TOOL_CATEGORY_LABELS: Record<string, string> = {
   research: '信息获取',
@@ -28,6 +31,7 @@ const TOOL_CATEGORY_LABELS: Record<string, string> = {
   productivity: '效率协作',
   automation: '自动化',
   system: '基础能力',
+  imported: '导入 Skill',
 };
 
 const TOOL_CATEGORY_OPTIONS = [
@@ -38,6 +42,7 @@ const TOOL_CATEGORY_OPTIONS = [
   { id: 'productivity', label: '效率协作' },
   { id: 'automation', label: '自动化' },
   { id: 'system', label: '基础能力' },
+  { id: 'imported', label: '导入 Skill' },
 ];
 
 export function ToolsPage() {
@@ -46,6 +51,9 @@ export function ToolsPage() {
   const [category, setCategory] = useState('all');
   const [query, setQuery] = useState('');
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
 
   if (!state) return null;
   const { tools, agents, settings } = state;
@@ -95,6 +103,21 @@ export function ToolsPage() {
     setCategory('all');
   };
 
+  const removeImportedTool = async () => {
+    if (!removeTarget || removing) return;
+    setRemoving(true);
+    try {
+      const response = await api.deleteCapability(removeTarget);
+      applyState(response);
+      setRemoveTarget(null);
+      toast('已移除导入的 Skill，相关 Bot 不再拥有该能力', 'info');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '移除 Skill 失败，请重试。', 'error');
+    } finally {
+      setRemoving(false);
+    }
+  };
+
   const categoryCounts = useMemo(() => {
     const map: Record<string, number> = { all: tools.length };
     tools.forEach((tool) => {
@@ -108,8 +131,13 @@ export function ToolsPage() {
       <PageHeader
         eyebrow="SKILL LIBRARY"
         title="Skill 管理"
-        subtitle="给智能体更趁手的能力。按需启用 Skill，它们会出现在每位 Bot 的配置里。"
-      />
+        subtitle="导入或启用 Skill，并按 Bot 授权使用。只有登记在这里且已授权的能力会进入 Bot 的调用范围。"
+      >
+        <button type="button" className="btn btn-primary" onClick={() => setImportOpen(true)}>
+          <Upload size={16} />
+          导入 Skill
+        </button>
+      </PageHeader>
 
       <div className="tool-stat-grid">
         <article className="tool-stat-card">
@@ -226,6 +254,26 @@ export function ToolsPage() {
                 </div>
                 <h3>{tool.name}</h3>
                 <p className="tool-description">{tool.description}</p>
+                {tool.source && (
+                  <div className="tool-import-source">
+                    <span className="tool-source-kind">{tool.source === 'github' ? 'GitHub' : '压缩包'}</span>
+                    {tool.sourceUrl ? (
+                      <a href={tool.sourceUrl} target="_blank" rel="noreferrer noopener" title={tool.sourceLabel}>
+                        {tool.sourceLabel}
+                      </a>
+                    ) : (
+                      <span title={tool.sourceLabel}>{tool.sourceLabel}</span>
+                    )}
+                    {tool.importedAt && <small>{relativeTime(tool.importedAt)}导入</small>}
+                    <button
+                      type="button"
+                      className="tool-remove-link"
+                      onClick={() => setRemoveTarget(tool.id)}
+                    >
+                      移除
+                    </button>
+                  </div>
+                )}
                 {affected > 0 && (
                   <div className="tool-agent-sharing">
                     <div className="tool-avatar-stack">
@@ -244,6 +292,14 @@ export function ToolsPage() {
                         ))}
                     </div>
                     <span>{affected} 个智能体已选用</span>
+                  </div>
+                )}
+                {tool.source && affected === 0 && (
+                  <div className="tool-agent-sharing is-unassigned">
+                    <span>尚未授权给 Bot</span>
+                    <Link to="/agents" className="text-link">
+                      去配置 →
+                    </Link>
                   </div>
                 )}
                 <div className="tool-card-foot">
@@ -266,9 +322,10 @@ export function ToolsPage() {
           <ShieldCheck size={21} />
         </span>
         <div>
-          <strong>Skill 权限由你掌控</strong>
+          <strong>调用白名单已生效：只有这里登记并启用的 Skill 才能被 Bot 使用</strong>
           <p>
-            启用 Skill 只代表它进入工作区的能力池；每位 Bot 还需要在配置中单独勾选才能使用。停用后，所有 Bot 会立即失去该能力，历史记录不受影响。
+            每位 Bot 只能看到「已在 Bot 配置中选用 + Skill 管理已启用」的交集。导入的 Skill 默认启用，但仍需到 Bot
+            配置里勾选授权；停用或移除后，Bot 会立即失去该能力。未登记的外部 Skill 不会进入提示词，也无法被调用。
           </p>
         </div>
         <Link to="/agents" className="text-link">
@@ -276,6 +333,28 @@ export function ToolsPage() {
           <ArrowRight size={15} />
         </Link>
       </div>
+
+      <CapabilityImportDrawer
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={(summary) => {
+          if (summary.skills.length) {
+            setCategory('imported');
+            setQuery('');
+          }
+        }}
+      />
+      <ConfirmDialog
+        open={Boolean(removeTarget)}
+        title="移除导入的 Skill？"
+        description="移除后，它会从 Skill 管理和所有 Bot 的授权中消失。已生成的历史对话不会受影响。"
+        confirmLabel={removing ? '正在移除…' : '移除 Skill'}
+        loading={removing}
+        onConfirm={() => void removeImportedTool()}
+        onClose={() => {
+          if (!removing) setRemoveTarget(null);
+        }}
+      />
     </div>
   );
 }

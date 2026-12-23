@@ -16,8 +16,8 @@
 - **团队协作**：团队助手「小序」接管用户提交的工作，按目标检查并挑出 2–3 位 Bot 成员组成协作组，逐轮下发任务、检查提交；每 10 轮暂停并提交汇报，得到用户批准后才开始下一批 10 轮。
 - **对话测试**：多会话管理、流式输出、Markdown 渲染（含表格与代码块）、上下文面板与知识引用；演示模式开箱即用。
 - **任务中心**：待处理 / 进行中 / 已完成看板，支持拖拽换列、优先级、截止日期、标签、执行进度与智能体分配。
-- **Skill 管理**：按分类管理 Skill 启用状态，并可查看哪些 Bot 已授权使用。
-- **插件管理**：读取 DSH 当前已启用或已安装的插件列表与状态，支持搜索与按启用状态筛选；该页只读，不修改宿主插件配置。独立 Web 模式会显示仅 DSH 可用的说明。
+- **Skill 管理**：按分类管理 Skill 启用状态，并可查看哪些 Bot 已授权使用；支持上传 ZIP 或粘贴 GitHub 项目链接，自动识别并导入 `SKILL.md`。
+- **插件管理**：支持从 ZIP / GitHub 项目导入工作区插件，启用或移除插件；同时只读展示 DSH 当前插件列表与状态。Bot 只会看到已登记并启用的插件能力。
 - **知识库**：新建 / 编辑 / 删除 / 启用知识文档，支持直接导入 Markdown（`.md` / `.markdown`）、纯文本（`.txt`）、Word（`.docx`）、PDF 和 Excel（`.xlsx` / `.xls`）。
 - **运行日志**：按级别与关键词筛选、分页、刷新和导出 JSON。
 - **设置**：工作区信息、OpenAI 兼容模型服务配置与连接测试、演示模式、数据导出、恢复演示数据。
@@ -32,6 +32,33 @@
 | ![任务中心](docs/screenshots/tasks.png) | ![知识库](docs/screenshots/knowledge.png) |
 | **团队创建（含助手 Bot）** | **协作组 · 待你批准** |
 | ![团队创建（含助手 Bot）](docs/screenshots/agents.png) | ![协作组 · 待你批准](docs/screenshots/collaboration.png) |
+| **导入 Skill 与插件** | **插件管理 · 已导入工作区插件** |
+| ![导入 Skill 与插件](docs/screenshots/capability-import.png) | ![插件管理 · 已导入工作区插件](docs/screenshots/plugins-import.png) |
+
+## Skill 与插件导入（调用白名单）
+
+「Skill 管理」和「插件管理」都提供「导入 Skill / 导入插件」入口。上传一个 ZIP 压缩包，或粘贴一个 GitHub 项目链接，系统会自动识别项目里的 Skill 与插件，并分别配置到对应管理页。
+
+### 导入方式
+
+- **上传压缩包**：支持 `.zip`，最大 20MB。可以拖入文件，也可以点击选择文件。系统会安全解压并解析内容。
+- **GitHub 项目链接**：粘贴 `https://github.com/owner/repo`，默认读取默认分支；也可以粘贴 `https://github.com/owner/repo/tree/<分支>/<子目录>` 只导入子目录，或另外填写分支/标签。目前支持**公开仓库**，使用匿名 GitHub API，受 GitHub 匿名访问限额影响。
+- **自动识别 Skill**：项目里任意包含 `SKILL.md` 的目录会成为一个 Skill。读取 frontmatter 的 `name`、`description`，并将 `SKILL.md` 正文作为 Skill 指令保存。重名 Skill 会自动加 `(2)` 等后缀继续导入。
+- **自动识别插件**：识别带 `dsh` 标记的 `package.json`（例如声明了 `dsh.bundle.patch` 的 DSH 插件包）、同目录带 `cordis.patch.yml` 的包，以及 `plugin.json` / `dsh-plugin.json`。会读取 `locale/zh.json` 或 `locale/en.json` 中的 `meta.title` 与 `meta.description`。
+- 一个压缩包/仓库可以同时导入 Skill 和插件，结果页会分别列出数量与名称；导入完成后可继续导入。
+
+### 调用白名单（服务端生效）
+
+- **Skill**：只有同时满足「在 Skill 管理中」「已启用」「当前 Bot 的配置里已勾选」的 Skill 才会进入该 Bot 的系统提示；导入 Skill 默认启用，但仍需到对应 Bot 的配置里勾选，卡片会提示「尚未授权给 Bot」。未登记、已停用、未勾选或未知的 Skill id 都会被忽略，不会被写进模型上下文。
+- **插件**：只有「插件管理 → 已导入的工作区插件」中处于启用状态的插件才会进入 Bot 的已授权能力清单；停用或移除后，Bot 不再看到它。顶部「DSH 宿主插件」只是环境只读信息，不会自动进入调用白名单。
+- **实际效果**：已授权 Skill 的名称、描述与指令正文会交给模型；普通内置 Skill 提供名称与描述。调用白名单由服务端 `buildCapabilityPromptSection()` 统一生成，界面只展示服务端注册过的能力，不接受任意外部 Skill/插件 id。
+- **管理动作**：导入的 Skill 和插件都支持停用/启用与「移除」；移除 Skill 会同步清理所有 Bot 的授权。Skill 管理页右上角的「导入 Skill」与插件管理页的「导入插件」共用同一导入器，自动路由到对应的管理页。
+
+### 安全与当前边界
+
+- 只接受 `github.com` 的 GitHub 项目链接；ZIP 会检查路径穿越、符号链接、文件数量（不超过 3000 个）与解压后总大小（不超过 48MB），忽略 `.git`、`node_modules`、`__MACOSX`、`.DS_Store` 等目录或文件。一次最多导入 100 个 Skill、30 个插件。
+- 解压后的文件保存在工作区数据目录的 `capabilities/packages/<batchId>/` 中，元数据和授权状态保存在数据库里。导入过程只做解析与配置，**不会执行**压缩包或仓库里的代码。
+- 当前工作台**没有通用工具 / 插件执行器**：导入的 Skill 通过系统提示指令生效，插件登记其名称与描述进入白名单，不会自动执行第三方插件代码，也不会修改 DSH 宿主的 profile 插件配置。
 
 ## 团队协作（助手 Bot）
 
@@ -112,7 +139,7 @@ pnpm dev
 
 模型服务需要兼容 OpenAI 的 `POST /chat/completions` 协议（支持 SSE 流式返回）。DeepSeek 预设的 Base URL 为 `https://api.deepseek.com`，模型为 `deepseek-chat`。
 
-真实对话会发送：当前智能体的 System Prompt、最近 20 条消息、已启用的知识库内容（总预算约 8,000 字符）以及已授权工具的名称。响应按块流入界面并写入会话记录。
+真实对话会发送：当前智能体的 System Prompt、最近 20 条消息、已启用的知识库内容（总预算约 8,000 字符）以及**服务端调用白名单**中的已授权 Skill / 插件与 Skill 指令（指令部分预算约 12,000 字符）。响应按块流入界面并写入会话记录。
 
 > **密钥存储说明**：API Key 仅保存在本机数据文件中（明文文件，请勿提交或随意分享）：DSH 插件形态为 `$DSH_HOME/agent-bot-workbench/db.json`，独立形态为 `data/db.json`。`/api/state` 与工作区导出只返回掩码末尾四位。`.gitignore` 已忽略仓库内的 `data/db.json`。
 
@@ -138,8 +165,8 @@ pnpm dev
 
 ### 当前版本边界
 
-- **Skill 管理**页面负责 Skill 启用状态和 Bot 授权配置；对话时 Skill 名称会进入系统提示，但当前版本**没有实现**联网搜索、邮件发送、浏览器操作、代码解释器等外部执行器。调用次数、智能体成功率等初始数字属于演示数据。
-- **团队切换**沿用当前的本地单团队工作区设置（工作区名称、标语与负责人），暂未提供多团队数据隔离。**插件管理**展示的是当前 DSH profile 的插件清单，安装、启用或卸载仍需在 DSH 的插件页面操作；独立 Web 模式下不可用。
+- **Skill 管理**页面负责 Skill 启用状态、导入与 Bot 授权配置；对话时只有通过白名单的 Skill 名称、描述和导入的指令正文会进入系统提示。当前版本**没有实现**联网搜索、邮件发送、浏览器操作、代码解释器等外部执行器；调用次数、智能体成功率等初始数字属于演示数据。
+- **团队切换**沿用当前的本地单团队工作区设置（工作区名称、标语与负责人），暂未提供多团队数据隔离。**插件管理**中的「工作区插件」导入、启用、移除属于工作台自己的配置；下方 DSH 宿主插件列表仍只读，安装、启用或卸载宿主插件请在 DSH 的插件页面操作，独立 Web 模式下只读列表不可用。
 - 团队协作的成员分工、提交与检查内容目前由本地演示模板生成；自动推进只在协作组详情页打开时生效，没有后台常驻推进器。10 轮审批门禁、批次计数和协作记录是真实的服务端状态。
 - 知识库文档会作为上下文加入真实模型请求；演示模式仅依据角色与问题类型选用模板，并标注参考文档。
 - 工作台是单机本地应用，未内置账号、登录或多人权限系统；请不要直接把它暴露到公网。
@@ -153,7 +180,7 @@ pnpm dev
 | `pnpm dev` | 启动后端与 Vite 开发服务 |
 | `pnpm build` | 类型检查，构建独立版到 `dist/`，并生成 DSH Client bundle `dsh/client.js` |
 | `pnpm build:dsh` | 只重建 DSH Client bundle |
-| `pnpm test:dsh` | 用临时数据目录验证 DSH Host 的 HTTP 路由与 SSE 对话 |
+| `pnpm test:dsh` | 用临时数据目录验证 DSH Host 的 HTTP 路由、SSE 对话、10 轮协作审批门禁、能力导入与调用白名单 |
 | `pnpm start` | 运行已构建版本（http://127.0.0.1:8787） |
 | `pnpm check` | 仅运行 TypeScript 类型检查 |
 | `pnpm preview` | 预览 Vite 构建产物 |
@@ -168,6 +195,7 @@ pnpm dev
 │  ├─ index.js              # 独立 Web 应用的静态资源与监听入口
 │  ├─ store.js              # JSON 数据存储、日志与每日指标
 │  ├─ workgroups.js         # 团队助手、选人分工、10 轮协作与审批门禁
+│  ├─ capabilities.js       # Skill / 插件 ZIP、GitHub 导入与调用白名单提示词
 │  ├─ seed.js               # 演示数据
 │  ├─ demo.js               # 演示模式回复生成
 │  └─ provider.js           # OpenAI 兼容模型调用、流式解析、连接测试
@@ -205,6 +233,7 @@ pnpm dev
 | 智能体 | `POST /api/agents`、`PUT /api/agents/:id`、`DELETE /api/agents/:id` |
 | 任务 | `POST /api/tasks`、`PUT /api/tasks/:id`、`DELETE /api/tasks/:id` |
 | 团队协作 | `POST /api/workgroups`、`POST /api/workgroups/:id/advance`、`POST /api/workgroups/:id/approve`、`POST /api/workgroups/:id/complete` |
+| Skill / 插件导入 | `POST /api/capabilities/import`（ZIP base64 或 GitHub URL）、`PUT /api/managed-plugins/:id`、`DELETE /api/capabilities/:id` |
 | Skill | `PUT /api/tools/:id` |
 | 知识文档 | `POST /api/documents`、`POST /api/documents/import`、`PUT /api/documents/:id`、`DELETE /api/documents/:id` |
 | 会话 | `POST /api/sessions`、`PUT /api/sessions/:id`、`DELETE /api/sessions/:id` |

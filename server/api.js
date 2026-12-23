@@ -27,6 +27,11 @@ import {
   extractDocument,
   importTitleFromName,
 } from './document-import.js';
+import {
+  CapabilityImportError,
+  importSkillsAndPluginsFromGitHub,
+  importSkillsAndPluginsFromZip,
+} from './capabilities.js';
 
 export function createApiApp(options = {}) {
   const app = express();
@@ -350,6 +355,91 @@ app.put('/api/tools/:id', (req, res) => {
   );
   saveDb();
   replyState(res);
+});
+
+// ───────────────────────────── Capability imports ─────────────────────────────
+
+app.post('/api/capabilities/import', async (req, res) => {
+  const db = getDb();
+  const body = req.body || {};
+  const source = body.source;
+  try {
+    let result;
+    if (source === 'zip') {
+      result = await importSkillsAndPluginsFromZip(
+        db,
+        { data: body.data, fileName: cleanText(body.fileName, 260) },
+        getStorageInfo().dataDir,
+      );
+    } else if (source === 'github') {
+      result = await importSkillsAndPluginsFromGitHub(
+        db,
+        { url: body.url, ref: body.ref },
+        getStorageInfo().dataDir,
+      );
+    } else {
+      return fail(res, 400, '请选择上传 ZIP 压缩包或粘贴 GitHub 项目链接。');
+    }
+    const parts = [];
+    if (result.skills.length) parts.push(`${result.skills.length} 个 Skill`);
+    if (result.plugins.length) parts.push(`${result.plugins.length} 个插件`);
+    addLog(
+      'success',
+      '能力导入',
+      `已从${source === 'github' ? ' GitHub 项目' : '压缩包'}「${result.sourceLabel}」导入 ${parts.join('、')}，并纳入工作区调用白名单。`,
+      { duration: 0.8 },
+    );
+    saveDb();
+    replyState(res, { import: result });
+  } catch (error) {
+    if (error instanceof CapabilityImportError) return fail(res, error.status, error.message);
+    console.error('[capability import error]', error);
+    fail(res, 500, '导入能力失败，请稍后重试。');
+  }
+});
+
+app.put('/api/managed-plugins/:id', (req, res) => {
+  const db = getDb();
+  const plugin = (db.managedPlugins || []).find((item) => item.id === req.params.id);
+  if (!plugin) return fail(res, 404, '没有找到这个工作区插件。');
+  if (typeof req.body?.enabled !== 'boolean') return fail(res, 400, '缺少 enabled 状态。');
+  plugin.enabled = req.body.enabled;
+  addLog(
+    plugin.enabled ? 'info' : 'warn',
+    '插件权限',
+    `${plugin.enabled ? '已允许' : '已停止'}工作区插件「${plugin.title}」向 Bot 提供能力。`,
+    { duration: 0.2 },
+  );
+  saveDb();
+  replyState(res);
+});
+
+app.delete('/api/capabilities/:id', (req, res) => {
+  const db = getDb();
+  const tool = db.tools.find((item) => item.id === req.params.id && item.source);
+  if (tool) {
+    db.tools = db.tools.filter((item) => item.id !== tool.id);
+    db.agents.forEach((agent) => {
+      if (Array.isArray(agent.tools)) agent.tools = agent.tools.filter((id) => id !== tool.id);
+    });
+    addLog('info', '移除导入 Skill', `已移除导入的 Skill「${tool.name}」，所有 Bot 已失去该能力。`, {
+      duration: 0.2,
+    });
+    saveDb();
+    replyState(res);
+    return;
+  }
+  const plugin = (db.managedPlugins || []).find((item) => item.id === req.params.id);
+  if (plugin) {
+    db.managedPlugins = db.managedPlugins.filter((item) => item.id !== plugin.id);
+    addLog('info', '移除导入插件', `已移除导入的插件「${plugin.title}」，Bot 不再看到它的能力。`, {
+      duration: 0.2,
+    });
+    saveDb();
+    replyState(res);
+    return;
+  }
+  fail(res, 404, '没有找到这个导入项目。');
 });
 
 // ───────────────────────────── Documents ─────────────────────────────

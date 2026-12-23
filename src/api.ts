@@ -2,6 +2,7 @@ import type {
   AppState,
   ChatMessage,
   HostPluginsResponse,
+  ImportCapabilityResponse,
   ImportDocumentResponse,
   StateResponse,
 } from './types';
@@ -162,6 +163,18 @@ export const api = {
 
   updateTool: (id: string, data: Record<string, unknown>) =>
     request<StateResponse>(`/api/tools/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  importCapabilities: (
+    data:
+      | { source: 'zip'; fileName: string; data: string }
+      | { source: 'github'; url: string; ref?: string },
+  ) => request<ImportCapabilityResponse>('/api/capabilities/import', jsonBody(data)),
+  updateManagedPlugin: (id: string, data: Record<string, unknown>) =>
+    request<StateResponse>(`/api/managed-plugins/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  deleteCapability: (id: string) =>
+    request<StateResponse>(`/api/capabilities/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   createWorkgroup: (data: { title: string; brief: string }) =>
     request<StateResponse & { id: string }>('/api/workgroups', jsonBody(data)),

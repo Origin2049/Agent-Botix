@@ -748,6 +748,7 @@ export function createSeed(now = new Date()) {
     sessions: createSessions(now),
     logs: createLogs(now),
     workgroups: [],
+    managedPlugins: [],
     metrics: { daily },
   };
 }
