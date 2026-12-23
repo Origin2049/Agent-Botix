@@ -19,6 +19,7 @@ import { EmptyState } from '../components/EmptyState';
 import { ConfirmDialog, Drawer } from '../components/Overlays';
 import { PageHeader } from '../components/PageHeader';
 import { Switch } from '../components/Switch';
+import { TeamCollaborationPanel } from '../components/TeamCollaboration';
 import { useStartChat } from '../hooks';
 import { AGENT_COLORS, agentIconOptions, getToolIcon } from '../icons';
 import { useApp } from '../state';
@@ -255,6 +256,8 @@ export function AgentsPage() {
         </button>
       </PageHeader>
 
+      <TeamCollaborationPanel />
+
       <div className="agent-toolbar">
         <div className="filter-tabs" role="tablist" aria-label="按状态筛选">
           {(
@@ -345,6 +348,7 @@ export function AgentsPage() {
                   <div className="agent-card-id">
                     <div className="agent-name-row">
                       <h3>{agent.name}</h3>
+                      {agent.kind === 'assistant' && <span className="assistant-badge">团队助手</span>}
                       <span className={cn('status-pill', agent.status === 'online' ? 'is-online' : 'is-paused')}>
                         <i />
                         {agent.status === 'online' ? '在线' : '已暂停'}
@@ -457,7 +461,7 @@ export function AgentsPage() {
         footer={
           <div className="drawer-footer-row">
             <div>
-              {editing && (
+              {editing && editing.kind !== 'assistant' && (
                 <button
                   type="button"
                   className="btn btn-text-danger"

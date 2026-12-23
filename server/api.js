@@ -15,6 +15,13 @@ import {
 import { generateDemoReply } from './demo.js';
 import { ProviderError, streamFromProvider, testProvider } from './provider.js';
 import {
+  WorkgroupError,
+  advanceWorkgroup,
+  approveWorkgroup,
+  createWorkgroup,
+  finishWorkgroup,
+} from './workgroups.js';
+import {
   DocumentImportError,
   decodeImportData,
   extractDocument,
@@ -196,6 +203,7 @@ app.delete('/api/agents/:id', (req, res) => {
   const db = getDb();
   const agent = findAgent(req.params.id);
   if (!agent) return fail(res, 404, '没有找到这个智能体。');
+  if (agent.kind === 'assistant') return fail(res, 400, '团队助手负责分工与协作跟进，不能删除。');
   db.agents = db.agents.filter((item) => item.id !== agent.id);
   db.tasks.forEach((task) => {
     if (task.agentId === agent.id) task.agentId = null;
@@ -447,6 +455,98 @@ app.delete('/api/documents/:id', (req, res) => {
   addLog('warn', '删除文档', `已从知识库移除《${document.title}》。`, { duration: 0.2 });
   saveDb();
   replyState(res);
+});
+
+// ───────────────────────────── Team collaboration ─────────────────────────────
+
+function failWorkgroup(res, error) {
+  if (error instanceof WorkgroupError) return fail(res, error.status, error.message);
+  console.error('[workgroup error]', error);
+  return fail(res, 500, '团队协作操作失败，请稍后重试。');
+}
+
+app.post('/api/workgroups', (req, res) => {
+  const db = getDb();
+  const body = req.body || {};
+  if (typeof body.brief !== 'string') return fail(res, 400, '请把工作目标写具体一些。');
+  try {
+    const group = createWorkgroup(db, {
+      brief: body.brief,
+      title: cleanText(body.title, 60),
+    });
+    const assistant = db.agents.find((agent) => agent.id === group.assistantId);
+    const memberNames = group.memberIds
+      .map((id) => db.agents.find((agent) => agent.id === id)?.name)
+      .filter(Boolean)
+      .join('、');
+    addLog(
+      'info',
+      '团队协作',
+      `助手「${assistant?.name || '小序'}」已检查工作并拉起协作组《${group.title}》，成员：${memberNames}。`,
+      { agentId: group.assistantId, duration: 0.8 },
+    );
+    saveDb();
+    replyState(res, { id: group.id });
+  } catch (error) {
+    failWorkgroup(res, error);
+  }
+});
+
+app.post('/api/workgroups/:id/advance', (req, res) => {
+  const db = getDb();
+  const group = db.workgroups.find((item) => item.id === req.params.id);
+  if (!group) return fail(res, 404, '没有找到这个协作组。');
+  try {
+    advanceWorkgroup(db, group);
+    if (group.status === 'awaiting_approval') {
+      addLog(
+        'info',
+        '协作组待你批准',
+        `《${group.title}》已完成第 ${Math.ceil(group.totalRounds / 10)} 批 10 轮协作，助手正在等待你的批准。`,
+        { agentId: group.assistantId, duration: 0.3 },
+      );
+    }
+    saveDb();
+    replyState(res);
+  } catch (error) {
+    failWorkgroup(res, error);
+  }
+});
+
+app.post('/api/workgroups/:id/approve', (req, res) => {
+  const db = getDb();
+  const group = db.workgroups.find((item) => item.id === req.params.id);
+  if (!group) return fail(res, 404, '没有找到这个协作组。');
+  try {
+    approveWorkgroup(db, group);
+    addLog(
+      'success',
+      '协作组继续',
+      `你批准了《${group.title}》继续协作，助手将开启第 ${group.batchesApproved + 1} 批 10 轮。`,
+      { agentId: group.assistantId, duration: 0.3 },
+    );
+    saveDb();
+    replyState(res);
+  } catch (error) {
+    failWorkgroup(res, error);
+  }
+});
+
+app.post('/api/workgroups/:id/complete', (req, res) => {
+  const db = getDb();
+  const group = db.workgroups.find((item) => item.id === req.params.id);
+  if (!group) return fail(res, 404, '没有找到这个协作组。');
+  try {
+    finishWorkgroup(db, group);
+    addLog('info', '协作组已结束', `你结束了《${group.title}》的协作，成果记录已保留。`, {
+      agentId: group.assistantId,
+      duration: 0.2,
+    });
+    saveDb();
+    replyState(res);
+  } catch (error) {
+    failWorkgroup(res, error);
+  }
 });
 
 // ───────────────────────────── Sessions & chat ─────────────────────────────

@@ -163,6 +163,15 @@ export const api = {
   updateTool: (id: string, data: Record<string, unknown>) =>
     request<StateResponse>(`/api/tools/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
 
+  createWorkgroup: (data: { title: string; brief: string }) =>
+    request<StateResponse & { id: string }>('/api/workgroups', jsonBody(data)),
+  advanceWorkgroup: (id: string) =>
+    request<StateResponse>(`/api/workgroups/${encodeURIComponent(id)}/advance`, { method: 'POST' }),
+  approveWorkgroup: (id: string) =>
+    request<StateResponse>(`/api/workgroups/${encodeURIComponent(id)}/approve`, { method: 'POST' }),
+  completeWorkgroup: (id: string) =>
+    request<StateResponse>(`/api/workgroups/${encodeURIComponent(id)}/complete`, { method: 'POST' }),
+
   createDocument: (data: Record<string, unknown>) =>
     request<StateResponse>('/api/documents', jsonBody(data)),
   importDocument: (data: { name: string; data: string }) =>

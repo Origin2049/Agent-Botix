@@ -1,3 +1,5 @@
+import { createAssistantAgent } from './workgroups.js';
+
 const DAY = 24 * 60 * 60 * 1000;
 
 function localDateKey(date) {
@@ -739,12 +741,13 @@ export function createSeed(now = new Date()) {
       demoMode: true,
       apiKey: '',
     },
-    agents: structuredClone(agents),
+    agents: [createAssistantAgent(now), ...structuredClone(agents)],
     tasks: createTasks(now),
     tools: structuredClone(tools),
     documents: structuredClone(documents),
     sessions: createSessions(now),
     logs: createLogs(now),
+    workgroups: [],
     metrics: { daily },
   };
 }

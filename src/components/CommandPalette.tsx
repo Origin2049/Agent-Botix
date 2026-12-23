@@ -16,6 +16,7 @@ import {
   ScrollText,
   Search,
   Settings2,
+  UsersRound,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useApp } from '../state';
@@ -60,6 +61,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       { id: 'nav-agents', label: '团队创建', hint: '组建团队，配置 Bot 成员的角色与准则', group: '前往', icon: Bot, run: go('/agents'), keywords: 'agents team bot 智能体' },
       { id: 'nav-chat', label: '对话测试', hint: '与智能体开始一段新对话', group: '前往', icon: MessagesSquare, run: go('/chat'), keywords: 'chat 对话' },
       { id: 'nav-tasks', label: '任务中心', hint: '查看与推进任务看板', group: '前往', icon: ListTodo, run: go('/tasks'), keywords: 'tasks 看板' },
+      { id: 'nav-workgroups', label: '协作组', hint: '查看助手 Bot 拉起的团队协作', group: '前往', icon: UsersRound, run: go('/workgroups'), keywords: 'workgroups 协作组 团队' },
       { id: 'nav-tools', label: 'Skill 管理', hint: '开关工作区可用的 Skill', group: '前往', icon: Blocks, run: go('/tools'), keywords: 'skills tools 工具 能力' },
       { id: 'nav-plugins', label: '插件管理', hint: '查看当前 DSH 已安装插件', group: '前往', icon: Puzzle, run: go('/plugins'), keywords: 'plugins 插件' },
       { id: 'nav-knowledge', label: '知识库', hint: '管理团队共享文档', group: '前往', icon: BookOpen, run: go('/knowledge'), keywords: 'knowledge 文档' },

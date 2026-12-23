@@ -10,6 +10,8 @@ import { PluginsPage } from './pages/Plugins';
 import { SettingsPage } from './pages/Settings';
 import { TasksPage } from './pages/Tasks';
 import { ToolsPage } from './pages/Tools';
+import { WorkgroupDetailPage } from './pages/WorkgroupDetail';
+import { WorkgroupsPage } from './pages/Workgroups';
 
 function NotFoundPage() {
   return (
@@ -36,6 +38,8 @@ export function AppRoutes() {
         <Route path="agents" element={<AgentsPage />} />
         <Route path="chat" element={<ChatPage />} />
         <Route path="tasks" element={<TasksPage />} />
+        <Route path="workgroups" element={<WorkgroupsPage />} />
+        <Route path="workgroups/:groupId" element={<WorkgroupDetailPage />} />
         <Route path="tools" element={<ToolsPage />} />
         <Route path="plugins" element={<PluginsPage />} />
         <Route path="knowledge" element={<KnowledgePage />} />

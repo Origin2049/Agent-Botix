@@ -70,6 +70,7 @@ export function Layout() {
       ['/agents', '团队创建'],
       ['/chat', '对话测试'],
       ['/tasks', '任务中心'],
+      ['/workgroups', '协作组'],
       ['/tools', 'Skill 管理'],
       ['/plugins', '插件管理'],
       ['/knowledge', '知识库'],

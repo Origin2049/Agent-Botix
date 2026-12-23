@@ -17,6 +17,7 @@ export interface Agent {
   color: string;
   icon: string;
   status: AgentStatus;
+  kind?: 'assistant';
   tools: string[];
   temperature: number;
   createdAt: string;
@@ -81,6 +82,67 @@ export interface ChatSession {
   messages: ChatMessage[];
 }
 
+export type WorkgroupStatus = 'working' | 'awaiting_approval' | 'completed';
+
+export interface WorkgroupAssignment {
+  id: string;
+  agentId: string;
+  title: string;
+  instruction: string;
+  status: 'assigned' | 'submitted';
+  submission?: string;
+  submittedAt?: string;
+}
+
+export interface WorkgroupRound {
+  id: string;
+  number: number;
+  batch: number;
+  indexInBatch: number;
+  stage: string;
+  assignments: WorkgroupAssignment[];
+  createdAt: string;
+  completedAt?: string | null;
+}
+
+export interface WorkgroupMessage {
+  id: string;
+  role: 'assistant' | 'member' | 'user' | 'system';
+  authorId?: string;
+  content: string;
+  kind?: 'plan' | 'assignment' | 'submission' | 'review' | 'report' | 'approval' | 'status';
+  round?: number;
+  createdAt: string;
+}
+
+export interface WorkgroupReport {
+  id: string;
+  batch: number;
+  afterRound: number;
+  title: string;
+  summary: string;
+  highlights: string[];
+  nextFocus: string[];
+  createdAt: string;
+}
+
+export interface WorkGroup {
+  id: string;
+  title: string;
+  brief: string;
+  assistantId: string;
+  memberIds: string[];
+  status: WorkgroupStatus;
+  roundInBatch: number;
+  totalRounds: number;
+  batchesApproved: number;
+  createdAt: string;
+  updatedAt: string;
+  rounds: WorkgroupRound[];
+  messages: WorkgroupMessage[];
+  reports: WorkgroupReport[];
+}
+
 export type LogLevel = 'info' | 'success' | 'warn' | 'error';
 
 export interface LogEntry {
@@ -117,6 +179,7 @@ export interface AppState {
   tools: ToolItem[];
   documents: KBDocument[];
   sessions: ChatSession[];
+  workgroups: WorkGroup[];
   logs: LogEntry[];
   metrics: { daily: DailyMetric[] };
   seededAt: string | null;

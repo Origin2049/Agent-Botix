@@ -97,6 +97,40 @@ console.log('chat', chatResponse.status, 'events', [...new Set(events)].join(','
 const after = await (await fetch(`${base}/api/state`)).json();
 console.log('session messages', after.sessions.find((session) => session.id === sessionState.id).messages.length);
 
+const groupResponse = await fetch(`${base}/api/workgroups`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({
+    title: '协作流程测试',
+    brief: '为一次新品发布梳理目标用户、内容与渠道安排，并检查交付节点与验收标准。',
+  }),
+});
+const groupState = await groupResponse.json();
+const groupId = groupState.id;
+for (let round = 0; round < 10; round += 1) {
+  await fetch(`${base}/api/workgroups/${groupId}/advance`, { method: 'POST' });
+}
+const waitingState = await (await fetch(`${base}/api/state`)).json();
+let waitingGroup = waitingState.workgroups.find((group) => group.id === groupId);
+const blocked = await fetch(`${base}/api/workgroups/${groupId}/advance`, { method: 'POST' });
+console.log(
+  'workgroup gate',
+  waitingGroup.status,
+  waitingGroup.roundInBatch,
+  waitingGroup.reports.length,
+  'blocked=' + blocked.status,
+);
+await fetch(`${base}/api/workgroups/${groupId}/approve`, { method: 'POST' });
+const resumedState = await (await fetch(`${base}/api/state`)).json();
+waitingGroup = resumedState.workgroups.find((group) => group.id === groupId);
+console.log(
+  'workgroup approved',
+  waitingGroup.status,
+  waitingGroup.roundInBatch,
+  waitingGroup.batchesApproved,
+  waitingGroup.rounds.at(-1).batch,
+);
+
 await new Promise((resolve) => server.close(resolve));
 for (const disposer of effects) if (typeof disposer === 'function') disposer();
 fs.rmSync(tmp, { recursive: true, force: true });
