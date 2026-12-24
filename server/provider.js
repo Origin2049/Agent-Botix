@@ -1,5 +1,5 @@
 import { buildCapabilityPromptSection } from './capabilities.js';
-import { resolveModelConfigForAgent } from './model-configs.js';
+import { MODEL_MODALITY_META, modelModalityOf, resolveModelConfigForAgent } from './model-configs.js';
 
 export class ProviderError extends Error {
   constructor(message, status = 502) {
@@ -9,11 +9,29 @@ export class ProviderError extends Error {
   }
 }
 
-function buildEndpoint(baseUrl) {
+function buildApiEndpoint(baseUrl, pathname) {
   const base = String(baseUrl || '').trim().replace(/\/+$/, '');
   if (!base) throw new ProviderError('请先填写模型服务的 API 地址。', 400);
-  if (/\/chat\/completions$/i.test(base)) return base;
-  return `${base}/chat/completions`;
+  if (base.toLowerCase().endsWith(pathname.toLowerCase())) return base;
+  return `${base}${pathname}`;
+}
+
+function buildEndpoint(baseUrl) {
+  return buildApiEndpoint(baseUrl, '/chat/completions');
+}
+
+function buildModelEndpoint(config) {
+  const modality = modelModalityOf(config);
+  return buildApiEndpoint(config.baseUrl, MODEL_MODALITY_META[modality].path);
+}
+
+function buildModelsEndpoint(baseUrl) {
+  const base = String(baseUrl || '')
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/(?:chat\/completions|images\/generations|videos)$/i, '');
+  if (!base) throw new ProviderError('请先填写模型服务的 API 地址。', 400);
+  return `${base}/models`;
 }
 
 function buildSystemPrompt(agent, db) {
@@ -68,6 +86,9 @@ function explainHttpError(status, rawBody) {
 export async function streamFromProvider({ agent, session, db, onDelta }) {
   const settings = db.settings || {};
   const config = resolveModelConfigForAgent(settings, agent);
+  if (config && modelModalityOf(config) !== 'text') {
+    throw new ProviderError(`「${config.name}」不是文本模型，不能用于对话。请为这个 Bot 选择文本模型。`, 400);
+  }
   const apiKey = config?.apiKey || '';
   if (!apiKey) {
     throw new ProviderError(
@@ -77,7 +98,7 @@ export async function streamFromProvider({ agent, session, db, onDelta }) {
       400,
     );
   }
-  const endpoint = buildEndpoint(config.baseUrl);
+  const endpoint = buildModelEndpoint(config);
   const body = {
     model: config.model || agent.model || settings.model,
     messages: buildMessages(agent, session, db),
@@ -172,6 +193,10 @@ export async function testProvider(settings) {
     };
   }
   if (!settings.apiKey) throw new ProviderError('请先填写 API Key，或开启演示模式。', 400);
+  const modality = settings.modality || 'text';
+  if (modality === 'image') return testImageProvider(settings);
+  if (modality === 'video') return testVideoProvider(settings);
+  if (modality !== 'text') throw new ProviderError('模型类型不正确。', 400);
   const endpoint = buildEndpoint(settings.baseUrl);
   const startedAt = Date.now();
   let response;
@@ -210,4 +235,106 @@ export async function testProvider(settings) {
     latency: Date.now() - startedAt,
     message: `连接成功，模型「${settings.model}」响应正常。`,
   };
+}
+
+async function fetchWithProviderTimeout(endpoint, options, timeout, timeoutMessage) {
+  let response;
+  try {
+    response = await fetch(endpoint, {
+      ...options,
+      signal: AbortSignal.timeout(timeout),
+    });
+  } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      throw new ProviderError(timeoutMessage, 504);
+    }
+    throw new ProviderError(`无法连接模型服务：${error?.cause?.message || error?.message || '网络错误'}`, 502);
+  }
+  if (!response.ok) {
+    const raw = await response.text().catch(() => '');
+    throw new ProviderError(explainHttpError(response.status, raw), response.status);
+  }
+  return response;
+}
+
+async function testImageProvider(settings) {
+  const endpoint = buildModelEndpoint({ ...settings, modality: 'image' });
+  const startedAt = Date.now();
+  const response = await fetchWithProviderTimeout(
+    endpoint,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${settings.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: settings.model,
+        prompt: 'A single small green dot on a plain white square. Minimal, flat icon.',
+        n: 1,
+      }),
+    },
+    75_000,
+    '图片模型响应超时（75 秒），请检查网络或接口地址。',
+  );
+  const data = await response.json().catch(() => null);
+  if (!data) throw new ProviderError('接口返回了无法解析的内容，请确认它兼容 OpenAI Images 协议。', 502);
+  if (data?.error?.message) throw new ProviderError(`图片模型错误：${data.error.message}`, 502);
+  const outputs = Array.isArray(data.data)
+    ? data.data
+    : Array.isArray(data.images)
+      ? data.images
+      : Array.isArray(data.output)
+        ? data.output
+        : [];
+  if (!outputs.length) {
+    throw new ProviderError('接口返回成功，但没有图片结果字段（data / images）。请确认它兼容 OpenAI Images 协议。', 502);
+  }
+  return {
+    ok: true,
+    demo: false,
+    latency: Date.now() - startedAt,
+    probe: 'image-generation',
+    message: `图片模型连接成功，模型「${settings.model}」已返回图片结果。`,
+  };
+}
+
+async function testVideoProvider(settings) {
+  const endpoint = buildModelsEndpoint(settings.baseUrl);
+  const startedAt = Date.now();
+  let response;
+  try {
+    response = await fetch(endpoint, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${settings.apiKey}` },
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      throw new ProviderError('连接超时（20 秒），请检查网络或接口地址。', 504);
+    }
+    throw new ProviderError(`无法连接视频模型服务：${error?.cause?.message || error?.message || '网络错误'}`, 502);
+  }
+  if (response.ok) {
+    const data = await response.json().catch(() => null);
+    if (data?.error?.message) throw new ProviderError(`视频模型错误：${data.error.message}`, 502);
+    return {
+      ok: true,
+      demo: false,
+      latency: Date.now() - startedAt,
+      probe: 'model-list',
+      message: `视频模型服务可达，模型「${settings.model}」的配置已通过检查。未发起实际视频生成。`,
+    };
+  }
+  if (response.status === 404 || response.status === 405) {
+    return {
+      ok: true,
+      demo: false,
+      latency: Date.now() - startedAt,
+      probe: 'config-only',
+      message: '该服务没有提供模型列表接口；本地配置校验通过，未发起实际视频生成。',
+    };
+  }
+  const raw = await response.text().catch(() => '');
+  throw new ProviderError(explainHttpError(response.status, raw), response.status);
 }

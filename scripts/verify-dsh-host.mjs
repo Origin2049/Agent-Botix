@@ -29,7 +29,7 @@ const ctx = {
       listBundles: async () => [
         {
           name: 'agent-bot-workbench',
-          version: '1.6.0',
+          version: '1.7.0',
           description: 'Workbench bundle',
           enabled: true,
           installed: true,
@@ -283,6 +283,110 @@ console.log(
   assignedAgent.modelConfigId === secondModelId,
   assignedAgent.model,
 );
+
+const imageModel = await json('POST', '/api/model-configs', {
+  name: '图片生成模型',
+  modality: 'image',
+  provider: 'openai',
+  baseUrl: 'https://image.example.invalid/v1',
+  model: 'gpt-image-1',
+  apiKey: 'test-image-key-not-real-7777',
+});
+const imageModelId = imageModel.payload.id;
+const imageState = imageModel.payload.settings;
+console.log(
+  'image model config',
+  imageModel.status,
+  imageState.modelConfigs.find((config) => config.id === imageModelId)?.modality,
+  imageState.defaultModelConfigIds.image === imageModelId,
+  imageState.defaultModelConfigIds.text === secondModelId,
+  imageState.defaultModelConfigId === secondModelId,
+);
+const videoModel = await json('POST', '/api/model-configs', {
+  name: '视频生成模型',
+  modality: 'video',
+  provider: 'openai',
+  baseUrl: 'https://video.example.invalid/v1',
+  model: 'sora-2',
+  apiKey: 'test-video-key-not-real-8888',
+});
+const videoModelId = videoModel.payload.id;
+const videoState = videoModel.payload.settings;
+console.log(
+  'video model config',
+  videoModel.status,
+  videoState.modelConfigs.find((config) => config.id === videoModelId)?.modality,
+  videoState.defaultModelConfigIds.video === videoModelId,
+  videoState.defaultModelConfigIds.text === secondModelId,
+);
+const mediaAssigned = await json('PUT', `/api/agents/${agentId}`, {
+  imageModelConfigId: imageModelId,
+  videoModelConfigId: videoModelId,
+});
+const mediaAgent = mediaAssigned.payload.agents.find((agent) => agent.id === agentId);
+console.log(
+  'agent media models',
+  mediaAssigned.status,
+  mediaAgent.imageModelConfigId === imageModelId,
+  mediaAgent.videoModelConfigId === videoModelId,
+  mediaAgent.modelConfigId === secondModelId,
+);
+const wrongModality = await json('PUT', `/api/agents/${agentId}`, { modelConfigId: imageModelId });
+console.log(
+  'wrong modality rejected',
+  wrongModality.status === 400,
+  String(wrongModality.payload?.error || '').includes('文本模型'),
+);
+
+const upstreamHits = [];
+const upstream = http.createServer((req, res) => {
+  upstreamHits.push(`${req.method} ${req.url}`);
+  const sendJson = (status, body) => {
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(body));
+  };
+  if (req.method === 'POST' && req.url?.endsWith('/images/generations')) {
+    return sendJson(200, { data: [{ b64_json: 'x' }] });
+  }
+  if (req.method === 'GET' && req.url?.endsWith('/models')) {
+    return sendJson(200, { data: [{ id: 'sora-2' }, { id: 'chat-test' }] });
+  }
+  if (req.method === 'POST' && req.url?.endsWith('/chat/completions')) {
+    return sendJson(200, { choices: [{ message: { content: 'ok' } }] });
+  }
+  sendJson(404, { error: { message: 'not found' } });
+});
+await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+const upstreamBase = `http://127.0.0.1:${upstream.address().port}/v1`;
+const textProbe = await json('POST', '/api/model-configs/test', {
+  modality: 'text',
+  provider: 'openai',
+  baseUrl: upstreamBase,
+  model: 'chat-test',
+  apiKey: 'test-text-key',
+});
+const imageProbe = await json('POST', '/api/model-configs/test', {
+  modality: 'image',
+  provider: 'openai',
+  baseUrl: upstreamBase,
+  model: 'gpt-image-1',
+  apiKey: 'test-image-key',
+});
+const videoProbe = await json('POST', '/api/model-configs/test', {
+  modality: 'video',
+  provider: 'openai',
+  baseUrl: upstreamBase,
+  model: 'sora-2',
+  apiKey: 'test-video-key',
+});
+console.log(
+  'modality probe routing',
+  textProbe.status,
+  imageProbe.status,
+  videoProbe.status,
+  upstreamHits.join(' | '),
+);
+await new Promise((resolve) => upstream.close(resolve));
 
 const assistantSession = await json('POST', '/api/sessions', { agentId: 'agent-assistant' });
 const assistantSessionId = assistantSession.payload.id;

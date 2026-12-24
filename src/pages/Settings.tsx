@@ -291,7 +291,7 @@ function SettingsInner({
     const payload = {
       exportedAt: new Date().toISOString(),
       application: 'Agent Bot Workbench',
-      version: '1.6.0',
+      version: '1.7.0',
       state,
     };
     downloadTextFile(`agent-bot-workspace-${localDateKey()}.json`, JSON.stringify(payload, null, 2));
@@ -300,9 +300,12 @@ function SettingsInner({
 
   const totalTokens = agents.reduce((sum, agent) => sum + (agent.stats?.tokens || 0), 0);
   const usingDemo = settings.demoMode;
+  const textModelConfigs = settings.modelConfigs.filter((config) => (config.modality || 'text') === 'text');
   const defaultModelConfig =
-    settings.modelConfigs.find((config) => config.id === settings.defaultModelConfigId) ||
-    settings.modelConfigs[0] ||
+    textModelConfigs.find(
+      (config) => config.id === (settings.defaultModelConfigIds?.text || settings.defaultModelConfigId),
+    ) ||
+    textModelConfigs[0] ||
     null;
   const activeProviderKey = defaultModelConfig?.provider || settings.provider;
   const modelServiceReady = Boolean(defaultModelConfig?.hasApiKey) && !settings.demoMode;
@@ -426,7 +429,7 @@ function SettingsInner({
 
           <div className="settings-version-row">
             <span>Agent Bot Workbench</span>
-            <span>v1.6.0</span>
+            <span>v1.7.0</span>
             <span>本地优先 · 数据由你掌控</span>
           </div>
         </div>
@@ -454,8 +457,8 @@ function SettingsInner({
               {usingDemo
                 ? '回复由本地模板生成，适合先体验工作流。'
                 : modelServiceReady
-                  ? `${settings.modelConfigs.length} 个模型配置可用；新 Bot 默认使用这里的「默认模型」，也可在 Bot 中指定专属模型。`
-                  : '为默认模型填写 API Key 并保存后，新 Bot 才会开始真实对话。'}
+                  ? `${settings.modelConfigs.length} 个模型配置，文本 / 图片 / 视频分开管理；新 Bot 的对话默认使用这里的文本模型。`
+                  : '为默认文本模型填写 API Key 并保存后，新 Bot 才会开始真实对话。'}
             </p>
             <div className="active-detail-list">
               <div>
@@ -463,7 +466,7 @@ function SettingsInner({
                 <strong>{settings.workspaceName}</strong>
               </div>
               <div>
-                <span>默认模型</span>
+                <span>默认文本模型</span>
                 <strong>
                   {defaultModelConfig?.hasApiKey
                     ? `已配置 ••••${defaultModelConfig.apiKeyHint}`

@@ -40,6 +40,8 @@ interface AgentFormState {
   description: string;
   systemPrompt: string;
   modelConfigId: string;
+  imageModelConfigId: string;
+  videoModelConfigId: string;
   color: string;
   icon: string;
   tools: string[];
@@ -58,6 +60,8 @@ function createBlankForm(agentCount: number): AgentFormState {
     description: '',
     systemPrompt: '',
     modelConfigId: '',
+    imageModelConfigId: '',
+    videoModelConfigId: '',
     color: AGENT_COLORS[agentCount % AGENT_COLORS.length],
     icon: 'sparkles',
     tools: [],
@@ -74,6 +78,8 @@ function formFromAgent(agent: Agent): AgentFormState {
     description: agent.description,
     systemPrompt: agent.systemPrompt,
     modelConfigId: agent.modelConfigId || '',
+    imageModelConfigId: agent.imageModelConfigId || '',
+    videoModelConfigId: agent.videoModelConfigId || '',
     color: agent.color,
     icon: agent.icon,
     tools: [...agent.tools],
@@ -213,6 +219,8 @@ export function AgentsPage() {
         description: form.description.trim(),
         systemPrompt: form.systemPrompt.trim() || DEFAULT_PROMPT,
         modelConfigId: form.modelConfigId,
+        imageModelConfigId: form.imageModelConfigId,
+        videoModelConfigId: form.videoModelConfigId,
         color: form.color,
         icon: form.icon,
         tools: form.tools,
@@ -258,9 +266,22 @@ export function AgentsPage() {
     if (formError) setFormError('');
   };
 
+  const textModelConfigs = settings.modelConfigs.filter((config) => (config.modality || 'text') === 'text');
+  const imageModelConfigs = settings.modelConfigs.filter((config) => config.modality === 'image');
+  const videoModelConfigs = settings.modelConfigs.filter((config) => config.modality === 'video');
   const defaultModelConfig =
-    settings.modelConfigs.find((config) => config.id === settings.defaultModelConfigId) ||
-    settings.modelConfigs[0] ||
+    textModelConfigs.find(
+      (config) => config.id === (settings.defaultModelConfigIds?.text || settings.defaultModelConfigId),
+    ) ||
+    textModelConfigs[0] ||
+    null;
+  const defaultImageModelConfig =
+    imageModelConfigs.find((config) => config.id === settings.defaultModelConfigIds?.image) ||
+    imageModelConfigs[0] ||
+    null;
+  const defaultVideoModelConfig =
+    videoModelConfigs.find((config) => config.id === settings.defaultModelConfigIds?.video) ||
+    videoModelConfigs[0] ||
     null;
 
   return (
@@ -393,7 +414,7 @@ export function AgentsPage() {
                     {MODEL_LABELS[agent.model] || agent.model}
                   </span>
                   <span className="temperature-note">
-                    {modelConfig ? `专属 · ${modelConfig.name}` : '默认模型'} · 温度 {agent.temperature.toFixed(2)}
+                    {modelConfig ? `对话模型 · ${modelConfig.name}` : '默认文本模型'} · 温度 {agent.temperature.toFixed(2)}
                   </span>
                 </div>
 
@@ -624,28 +645,35 @@ export function AgentsPage() {
               </label>
               <div className="form-grid-2">
                 <label className="field">
-                  <span className="field-label">专属模型</span>
+                  <span className="field-label">
+                    对话模型
+                    <small>文本模型</small>
+                  </span>
                   <span className="select-wrap">
                     <select
                       value={form.modelConfigId}
                       onChange={(event) => updateForm('modelConfigId', event.target.value)}
-                      disabled={settings.modelConfigs.length === 0}
+                      disabled={textModelConfigs.length === 0}
                     >
                       <option value="">
                         {defaultModelConfig
                           ? `跟随默认 · ${defaultModelConfig.name}`
                           : '跟随默认（尚未配置模型）'}
                       </option>
-                      {settings.modelConfigs.map((config) => (
+                      {textModelConfigs.map((config) => (
                         <option key={config.id} value={config.id}>
                           {config.name}
-                          {config.id === settings.defaultModelConfigId ? '（默认）' : ''}
+                          {config.id === (settings.defaultModelConfigIds?.text || settings.defaultModelConfigId)
+                            ? '（默认）'
+                            : ''}
                         </option>
                       ))}
                     </select>
                     <ChevronDown size={15} />
                   </span>
-                  <span className="field-help">可在「设置 → 模型服务」配置多个模型，为这个 Bot 指定专属模型。</span>
+                  <span className="field-help">
+                    可在「设置 → 模型服务」配置多个文本模型；这里为该 Bot 的对话指定专属模型。
+                  </span>
                 </label>
                 <label className="field">
                   <span className="field-label">
@@ -664,6 +692,60 @@ export function AgentsPage() {
                     }}
                   />
                   <span className="range-scale"><span>更稳定</span><span>更灵活</span></span>
+                </label>
+              </div>
+              <div className="form-grid-2 agent-media-models">
+                <label className="field">
+                  <span className="field-label">
+                    图片模型 <small>可选 · 图片生成</small>
+                  </span>
+                  <span className="select-wrap">
+                    <select
+                      value={form.imageModelConfigId}
+                      onChange={(event) => updateForm('imageModelConfigId', event.target.value)}
+                      disabled={imageModelConfigs.length === 0}
+                    >
+                      <option value="">
+                        {defaultImageModelConfig
+                          ? `跟随默认 · ${defaultImageModelConfig.name}`
+                          : '跟随默认图片模型（尚未配置）'}
+                      </option>
+                      {imageModelConfigs.map((config) => (
+                        <option key={config.id} value={config.id}>
+                          {config.name}
+                          {config.id === settings.defaultModelConfigIds?.image ? '（默认）' : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown size={15} />
+                  </span>
+                  <span className="field-help">留空则跟随默认图片模型；可在设置 → 模型服务中配置图片模型。</span>
+                </label>
+                <label className="field">
+                  <span className="field-label">
+                    视频模型 <small>可选 · 视频生成</small>
+                  </span>
+                  <span className="select-wrap">
+                    <select
+                      value={form.videoModelConfigId}
+                      onChange={(event) => updateForm('videoModelConfigId', event.target.value)}
+                      disabled={videoModelConfigs.length === 0}
+                    >
+                      <option value="">
+                        {defaultVideoModelConfig
+                          ? `跟随默认 · ${defaultVideoModelConfig.name}`
+                          : '跟随默认视频模型（尚未配置）'}
+                      </option>
+                      {videoModelConfigs.map((config) => (
+                        <option key={config.id} value={config.id}>
+                          {config.name}
+                          {config.id === settings.defaultModelConfigIds?.video ? '（默认）' : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown size={15} />
+                  </span>
+                  <span className="field-help">留空则跟随默认视频模型；仅影响图片 / 视频生成，不影响当前文本对话。</span>
                 </label>
               </div>
             </div>

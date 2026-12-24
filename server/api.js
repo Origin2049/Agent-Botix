@@ -48,11 +48,13 @@ import {
 } from './artifacts.js';
 import {
   ModelConfigError,
+  MODEL_MODALITY_META,
   createModelConfig,
   deleteModelConfig,
   ensureModelConfigState,
   getDefaultModelConfig,
   getModelConfig,
+  modelModalityOf,
   modelCandidateFromInput,
   setDefaultModelConfig,
   updateModelConfig,
@@ -185,6 +187,19 @@ app.get('/api/host/plugins', async (_req, res) => {
 
 // ───────────────────────────── Agents ─────────────────────────────
 
+function resolveAgentModelBinding(db, rawId, modality) {
+  const id = cleanText(rawId, 80);
+  if (!id) return { id: '' };
+  const config = getModelConfig(db.settings, id);
+  if (!config) return { error: '所选的模型配置不存在，请重新选择。' };
+  if (modelModalityOf(config) !== modality) {
+    return {
+      error: `「${config.name}」不是${MODEL_MODALITY_META[modality]?.label || modality}，不能用作这个模型位置。`,
+    };
+  }
+  return { id: config.id, config };
+}
+
 app.post('/api/agents', (req, res) => {
   const db = getDb();
   const body = req.body || {};
@@ -204,20 +219,29 @@ app.post('/api/agents', (req, res) => {
   const knowledgeIds = uniqueStringIds(body.knowledgeIds);
   const requirement = validateAgentRequirements(db, { role, systemPrompt, tools, plugins, knowledgeIds });
   if (requirement) return fail(res, 400, requirement);
-  const defaultModelConfig = getDefaultModelConfig(db.settings);
+  const defaultModelConfig = getDefaultModelConfig(db.settings, 'text');
   let modelConfigId;
   let model = cleanText(body.model, 100) || defaultModelConfig?.model || db.settings.model;
   if (body.modelConfigId !== undefined) {
-    const requestedId = cleanText(body.modelConfigId, 80);
-    if (requestedId) {
-      const requestedConfig = getModelConfig(db.settings, requestedId);
-      if (!requestedConfig) return fail(res, 400, '所选的专属模型配置不存在，请重新选择。');
-      modelConfigId = requestedConfig.id;
-      model = requestedConfig.model;
+    const binding = resolveAgentModelBinding(db, body.modelConfigId, 'text');
+    if (binding.error) return fail(res, 400, binding.error);
+    if (binding.id) {
+      modelConfigId = binding.id;
+      model = binding.config.model;
     } else {
       model = defaultModelConfig?.model || db.settings.model;
     }
   }
+  const imageBinding =
+    body.imageModelConfigId !== undefined
+      ? resolveAgentModelBinding(db, body.imageModelConfigId, 'image')
+      : { id: '' };
+  if (imageBinding.error) return fail(res, 400, imageBinding.error);
+  const videoBinding =
+    body.videoModelConfigId !== undefined
+      ? resolveAgentModelBinding(db, body.videoModelConfigId, 'video')
+      : { id: '' };
+  if (videoBinding.error) return fail(res, 400, videoBinding.error);
   const agent = {
     id: newId('agent'),
     name,
@@ -226,6 +250,8 @@ app.post('/api/agents', (req, res) => {
     systemPrompt,
     model,
     ...(modelConfigId ? { modelConfigId } : {}),
+    ...(imageBinding.id ? { imageModelConfigId: imageBinding.id } : {}),
+    ...(videoBinding.id ? { videoModelConfigId: videoBinding.id } : {}),
     color: /^#[0-9a-fA-F]{6}$/.test(body.color || '') ? body.color : '#5B8FF9',
     icon: cleanText(body.icon, 40) || 'sparkles',
     status: 'online',
@@ -287,18 +313,29 @@ app.put('/api/agents/:id', (req, res) => {
   if (body.description !== undefined) agent.description = cleanText(body.description, 240);
   if (body.systemPrompt !== undefined) agent.systemPrompt = cleanText(body.systemPrompt, 6000);
   if (body.modelConfigId !== undefined) {
-    const requestedId = cleanText(body.modelConfigId, 80);
-    if (requestedId) {
-      const requestedConfig = getModelConfig(db.settings, requestedId);
-      if (!requestedConfig) return fail(res, 400, '所选的专属模型配置不存在，请重新选择。');
-      agent.modelConfigId = requestedConfig.id;
-      agent.model = requestedConfig.model;
+    const binding = resolveAgentModelBinding(db, body.modelConfigId, 'text');
+    if (binding.error) return fail(res, 400, binding.error);
+    if (binding.id) {
+      agent.modelConfigId = binding.id;
+      agent.model = binding.config.model;
     } else {
       delete agent.modelConfigId;
-      agent.model = getDefaultModelConfig(db.settings)?.model || db.settings.model || agent.model;
+      agent.model = getDefaultModelConfig(db.settings, 'text')?.model || db.settings.model || agent.model;
     }
   } else if (body.model !== undefined) {
     agent.model = cleanText(body.model, 100) || db.settings.model;
+  }
+  if (body.imageModelConfigId !== undefined) {
+    const binding = resolveAgentModelBinding(db, body.imageModelConfigId, 'image');
+    if (binding.error) return fail(res, 400, binding.error);
+    if (binding.id) agent.imageModelConfigId = binding.id;
+    else delete agent.imageModelConfigId;
+  }
+  if (body.videoModelConfigId !== undefined) {
+    const binding = resolveAgentModelBinding(db, body.videoModelConfigId, 'video');
+    if (binding.error) return fail(res, 400, binding.error);
+    if (binding.id) agent.videoModelConfigId = binding.id;
+    else delete agent.videoModelConfigId;
   }
   if (body.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(body.color)) agent.color = body.color;
   if (body.icon !== undefined) agent.icon = cleanText(body.icon, 40) || 'sparkles';
@@ -1131,7 +1168,12 @@ app.post('/api/model-configs/test', async (req, res) => {
   if (!['deepseek', 'openai', 'custom'].includes(body.provider)) {
     return fail(res, 400, '模型服务商不正确。');
   }
-  const candidate = modelCandidateFromInput(db.settings, body);
+  let candidate;
+  try {
+    candidate = modelCandidateFromInput(db.settings, body);
+  } catch (error) {
+    return failModelConfig(res, error);
+  }
   if (!/^https?:\/\//i.test(candidate.baseUrl)) {
     return fail(res, 400, 'API Base URL 需要以 http:// 或 https:// 开头。');
   }
@@ -1167,7 +1209,12 @@ app.post('/api/model-configs/:id/default', (req, res) => {
   try {
     ensureModelConfigState(db);
     const config = setDefaultModelConfig(db, req.params.id);
-    addLog('info', '模型配置', `已将「${config.name}」设为工作区默认模型。`, { duration: 0.2 });
+    addLog(
+      'info',
+      '模型配置',
+      `已将「${config.name}」设为默认${MODEL_MODALITY_META[modelModalityOf(config)]?.label || '模型'}。`,
+      { duration: 0.2 },
+    );
     saveDb();
     replyState(res);
   } catch (error) {

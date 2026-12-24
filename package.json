@@ -1,7 +1,7 @@
 {
   "name": "agent-bot-workbench",
   "private": true,
-  "version": "1.6.0",
+  "version": "1.7.0",
   "type": "module",
   "description": "Agent Bot 工作台 — 本地优先的多智能体协作与运营控制台，可作为 DSH 主面板插件运行",
   "main": "./dsh/host.js",

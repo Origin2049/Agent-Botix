@@ -533,10 +533,13 @@ function ChatPageInner({ state }: { state: AppState }) {
   const selectedKnowledgeIds = new Set(activeAgent?.knowledgeIds || []);
   const enabledDocs = documents.filter((document) => document.enabled && selectedKnowledgeIds.has(document.id));
   const usingDemo = settings.demoMode;
+  const textModelConfigs = settings.modelConfigs.filter((config) => (config.modality || 'text') === 'text');
   const activeModelConfig = activeAgent
-    ? settings.modelConfigs.find((config) => config.id === activeAgent.modelConfigId) ||
-      settings.modelConfigs.find((config) => config.id === settings.defaultModelConfigId) ||
-      settings.modelConfigs[0] ||
+    ? textModelConfigs.find((config) => config.id === activeAgent.modelConfigId) ||
+      textModelConfigs.find(
+        (config) => config.id === (settings.defaultModelConfigIds?.text || settings.defaultModelConfigId),
+      ) ||
+      textModelConfigs[0] ||
       null
     : null;
   const prompts = activeAgent ? SUGGESTED_PROMPTS[activeAgent.id] || GENERIC_PROMPTS : GENERIC_PROMPTS;

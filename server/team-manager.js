@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { getDefaultModelConfig, getModelConfig } from './model-configs.js';
+import { getDefaultModelConfig, getModelConfig, modelModalityOf } from './model-configs.js';
 
 const ACTION_PATTERN = /(?:创建|新建|组建|招聘|新增|添加|搭建|招一个|招个|招人|招|配置一个|配一个|配置)/;
 const TARGET_PATTERN = /bot|智能体|机器人|成员|岗位|角色|团队/i;
@@ -233,9 +233,9 @@ function uniqueAgentName(db, requested, role) {
 }
 
 function pickModel(db, request) {
-  const defaultConfig = getDefaultModelConfig(db.settings);
+  const defaultConfig = getDefaultModelConfig(db.settings, 'text');
   const matched = (db.settings.modelConfigs || [])
-    .filter((config) => config.name && request.includes(config.name))
+    .filter((config) => modelModalityOf(config) === 'text' && config.name && request.includes(config.name))
     .sort((left, right) => right.name.length - left.name.length)[0];
   const config = matched ? getModelConfig(db.settings, matched.id) || defaultConfig : defaultConfig;
   return {

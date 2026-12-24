@@ -15,6 +15,8 @@ export interface Agent {
   systemPrompt: string;
   model: string;
   modelConfigId?: string;
+  imageModelConfigId?: string;
+  videoModelConfigId?: string;
   color: string;
   icon: string;
   status: AgentStatus;
@@ -222,11 +224,16 @@ export interface Settings {
   apiKeyHint: string;
   modelConfigs: ModelConfig[];
   defaultModelConfigId: string | null;
+  defaultModelConfigIds: Record<ModelModality, string | null>;
 }
+
+export type ModelModality = 'text' | 'image' | 'video';
 
 export interface ModelConfig {
   id: string;
   name: string;
+  modality: ModelModality;
+  apiProtocol?: string;
   provider: 'deepseek' | 'openai' | 'custom';
   baseUrl: string;
   model: string;

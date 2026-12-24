@@ -5,8 +5,10 @@ import {
   CircleCheck,
   Eye,
   EyeOff,
+  Image as ImageIcon,
   KeyRound,
   LoaderCircle,
+  MessageSquareText,
   Pencil,
   PlugZap,
   Plus,
@@ -15,6 +17,7 @@ import {
   Sparkles,
   Star,
   Trash2,
+  Video,
   Waves,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -23,11 +26,54 @@ import { ConfirmDialog, Drawer } from './Overlays';
 import { Switch } from './Switch';
 import { useApp } from '../state';
 import { useToast } from '../toast';
-import { MODEL_LABELS, PROVIDER_PRESETS, type ModelConfig } from '../types';
+import { MODEL_LABELS, PROVIDER_PRESETS, type ModelConfig, type ModelModality } from '../types';
 import { cn } from '../utils';
 
 type ProviderKey = ModelConfig['provider'];
 type Feedback = { tone: 'success' | 'error' | 'info'; message: string } | null;
+
+const MODALITY_ORDER: ModelModality[] = ['text', 'image', 'video'];
+
+const MODALITY_META: Record<
+  ModelModality,
+  {
+    label: string;
+    shortLabel: string;
+    hint: string;
+    api: string;
+    path: string;
+    placeholder: string;
+    Icon: LucideIcon;
+  }
+> = {
+  text: {
+    label: '文本模型',
+    shortLabel: '文本',
+    hint: '对话、分析与推理',
+    api: 'Chat Completions',
+    path: '/chat/completions',
+    placeholder: 'deepseek-chat',
+    Icon: MessageSquareText,
+  },
+  image: {
+    label: '图片模型',
+    shortLabel: '图片',
+    hint: '文生图与图片编辑',
+    api: 'Images',
+    path: '/images/generations',
+    placeholder: 'gpt-image-1',
+    Icon: ImageIcon,
+  },
+  video: {
+    label: '视频模型',
+    shortLabel: '视频',
+    hint: '文生视频与图生视频',
+    api: 'Videos',
+    path: '/videos',
+    placeholder: 'sora-2',
+    Icon: Video,
+  },
+};
 
 const PROVIDER_ICONS: Record<ProviderKey, LucideIcon> = {
   deepseek: Waves,
@@ -43,15 +89,16 @@ const PROVIDER_TONES: Record<ProviderKey, string> = {
 
 interface ModelFormState {
   name: string;
+  modality: ModelModality;
   provider: ProviderKey;
   baseUrl: string;
   model: string;
   apiKey: string;
 }
 
-function newModelForm(): ModelFormState {
+function newModelForm(modality: ModelModality = 'text'): ModelFormState {
   const preset = PROVIDER_PRESETS.deepseek;
-  return { name: '', provider: 'deepseek', baseUrl: preset.baseUrl, model: preset.model, apiKey: '' };
+  return { name: '', modality, provider: 'deepseek', baseUrl: preset.baseUrl, model: preset.model, apiKey: '' };
 }
 
 export function ModelConfigManager() {
@@ -74,7 +121,17 @@ export function ModelConfigManager() {
   if (!state) return null;
   const { settings } = state;
   const configs = settings.modelConfigs || [];
-  const defaultConfig = configs.find((config) => config.id === settings.defaultModelConfigId) || configs[0] || null;
+  const defaultIds = settings.defaultModelConfigIds || {
+    text: settings.defaultModelConfigId,
+    image: null,
+    video: null,
+  };
+  const isDefaultModel = (config: ModelConfig) =>
+    config.id === (defaultIds[config.modality] || (config.modality === 'text' ? settings.defaultModelConfigId : null));
+  const configGroups = MODALITY_ORDER.map((modality) => ({
+    modality,
+    configs: configs.filter((config) => config.modality === modality),
+  })).filter((group) => group.configs.length > 0);
 
   const openCreate = () => {
     setEditing(null);
@@ -93,6 +150,7 @@ export function ModelConfigManager() {
     setEditing(config);
     setForm({
       name: config.name,
+      modality: config.modality || 'text',
       provider: config.provider,
       baseUrl: config.baseUrl,
       model: config.model,
@@ -132,6 +190,22 @@ export function ModelConfigManager() {
     setError('');
   };
 
+  const selectModality = (modality: ModelModality) => {
+    setForm((current) => {
+      if (!current) return current;
+      const starter = current.provider === MODALITY_STARTERS[current.modality].provider &&
+        current.baseUrl === MODALITY_STARTERS[current.modality].baseUrl &&
+        current.model === MODALITY_STARTERS[current.modality].model;
+      return {
+        ...current,
+        modality,
+        ...(starter ? MODALITY_STARTERS[modality] : {}),
+      };
+    });
+    setFeedback(null);
+    setError('');
+  };
+
   const validateForm = (): string | null => {
     if (!form) return '模型配置表单不可用。';
     if (!form.name.trim()) return '请给这个模型配置起一个名称，例如「DeepSeek 主力模型」。';
@@ -155,6 +229,7 @@ export function ModelConfigManager() {
     try {
       const payload: Record<string, unknown> = {
         name: form.name.trim(),
+        modality: form.modality,
         provider: form.provider,
         baseUrl: form.baseUrl.trim().replace(/\/+$/, ''),
         model: form.model.trim(),
@@ -173,8 +248,26 @@ export function ModelConfigManager() {
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : '保存模型配置失败，请重试。');
       setSaving(false);
-    }
-  };
+  }
+};
+
+const MODALITY_STARTERS: Record<ModelModality, Pick<ModelFormState, 'provider' | 'baseUrl' | 'model'>> = {
+  text: {
+    provider: 'deepseek',
+    baseUrl: PROVIDER_PRESETS.deepseek.baseUrl,
+    model: PROVIDER_PRESETS.deepseek.model,
+  },
+  image: {
+    provider: 'openai',
+    baseUrl: PROVIDER_PRESETS.openai.baseUrl,
+    model: 'gpt-image-1',
+  },
+  video: {
+    provider: 'openai',
+    baseUrl: PROVIDER_PRESETS.openai.baseUrl,
+    model: 'sora-2',
+  },
+};
 
   const testConnection = async () => {
     if (!form || testing || saving) return;
@@ -189,6 +282,7 @@ export function ModelConfigManager() {
     try {
       const payload: Record<string, unknown> = {
         id: editing?.id,
+        modality: form.modality,
         provider: form.provider,
         baseUrl: form.baseUrl.trim().replace(/\/+$/, ''),
         model: form.model.trim(),
@@ -216,7 +310,7 @@ export function ModelConfigManager() {
     try {
       const response = await api.setDefaultModelConfig(config.id);
       applyState(response);
-      toast(`已将「${config.name}」设为默认模型配置`);
+      toast(`已将「${config.name}」设为默认${MODALITY_META[config.modality].label}`);
     } catch (defaultError) {
       toast(defaultError instanceof Error ? defaultError.message : '设为默认失败，请重试。', 'error');
     } finally {
@@ -267,7 +361,7 @@ export function ModelConfigManager() {
           </span>
           <div>
             <h2>模型服务</h2>
-            <p>可以同时配置多个大模型，并在 Bot 的「模型」中选择专属模型。新 Bot 默认使用这里标记的默认模型。</p>
+            <p>文本、图片、视频模型分开管理，每种类型都有自己的默认配置。Bot 对话使用文本模型，也可以分别指定图片 / 视频专属模型。</p>
           </div>
         </header>
 
@@ -294,7 +388,7 @@ export function ModelConfigManager() {
             </span>
             <div>
               <strong>还没有模型配置</strong>
-              <p>添加一个模型并填写 API Key，Bot 才能开始真实对话。</p>
+              <p>添加文本模型、图片模型或视频模型，并填写对应的 API Key。</p>
             </div>
             <button type="button" className="btn btn-primary" onClick={openCreate}>
               <Plus size={15} />
@@ -302,63 +396,85 @@ export function ModelConfigManager() {
             </button>
           </div>
         ) : (
-          <div className="model-config-list">
-            {configs.map((config) => {
-              const Icon = PROVIDER_ICONS[config.provider] || Sparkles;
-              const tone = PROVIDER_TONES[config.provider] || '#5B8FF9';
-              const isDefault = config.id === defaultConfig?.id;
-              const providerLabel = PROVIDER_PRESETS[config.provider]?.label || config.provider;
-              const isSettingDefault = defaultingId === config.id;
+          <div className="model-config-groups">
+            {configGroups.map(({ modality, configs: groupConfigs }) => {
+              const modalityMeta = MODALITY_META[modality];
+              const ModalityIcon = modalityMeta.Icon;
               return (
-                <article key={config.id} className={cn('model-config-card', isDefault && 'is-default')}>
-                  <span className="model-config-icon" style={{ color: tone, background: `${tone}18` }}>
-                    <Icon size={20} />
-                  </span>
-                  <div className="model-config-main">
-                    <div className="model-config-title-row">
-                      <h3>{config.name}</h3>
-                      {isDefault && <span className="model-default-badge">默认</span>}
-                      <span className="model-provider-tag">{providerLabel}</span>
-                    </div>
-                    <p className="model-config-model">
-                      {MODEL_LABELS[config.model] || config.model}
-                      <span>{config.baseUrl}</span>
-                    </p>
-                    <div className="model-config-meta">
-                      <span className={cn('model-key-state', config.hasApiKey ? 'is-ready' : 'is-missing')}>
-                        <ShieldCheck size={12} />
-                        {config.hasApiKey ? `API Key 已配置 ••••${config.apiKeyHint}` : '尚未配置 API Key'}
-                      </span>
-                      {isDefault && <span>新 Bot 默认使用</span>}
-                    </div>
+                <div key={modality} className={cn('model-modality-group', 'is-' + modality)}>
+                  <div className="model-modality-heading">
+                    <span className="model-modality-heading-icon">
+                      <ModalityIcon size={15} />
+                    </span>
+                    <strong>{modalityMeta.label}</strong>
+                    <span>{modalityMeta.hint}</span>
+                    <em>{modalityMeta.api}</em>
                   </div>
-                  <div className="model-config-actions">
-                    {!isDefault && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        onClick={() => void makeDefault(config)}
-                        disabled={Boolean(defaultingId)}
-                      >
-                        {isSettingDefault ? <LoaderCircle size={13} className="spin" /> : <Star size={13} />}
-                        设为默认
-                      </button>
-                    )}
-                    <button type="button" className="btn btn-secondary" onClick={() => openEdit(config)}>
-                      <Pencil size={13} />
-                      编辑
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn subtle model-config-delete"
-                      onClick={() => setDeleteTarget(config)}
-                      aria-label={`删除模型配置 ${config.name}`}
-                      title="删除模型配置"
-                    >
-                      <Trash2 size={15} />
-                    </button>
+                  <div className="model-config-list">
+                    {groupConfigs.map((config) => {
+                      const Icon = PROVIDER_ICONS[config.provider] || Sparkles;
+                      const tone = PROVIDER_TONES[config.provider] || '#5B8FF9';
+                      const isDefault = isDefaultModel(config);
+                      const providerLabel = PROVIDER_PRESETS[config.provider]?.label || config.provider;
+                      const isSettingDefault = defaultingId === config.id;
+                      const configModality = MODALITY_META[config.modality || 'text'];
+                      return (
+                        <article key={config.id} className={cn('model-config-card', isDefault && 'is-default')}>
+                          <span className="model-config-icon" style={{ color: tone, background: tone + '18' }}>
+                            <Icon size={20} />
+                          </span>
+                          <div className="model-config-main">
+                            <div className="model-config-title-row">
+                              <h3>{config.name}</h3>
+                              <span className={cn('model-modality-tag', 'is-' + config.modality)}>
+                                {configModality.label}
+                              </span>
+                              {isDefault && <span className="model-default-badge">默认</span>}
+                              <span className="model-provider-tag">{providerLabel}</span>
+                            </div>
+                            <p className="model-config-model">
+                              {MODEL_LABELS[config.model] || config.model}
+                              <span>{config.baseUrl}</span>
+                            </p>
+                            <div className="model-config-meta">
+                              <span className={cn('model-key-state', config.hasApiKey ? 'is-ready' : 'is-missing')}>
+                                <ShieldCheck size={12} />
+                                {config.hasApiKey ? 'API Key 已配置 ••••' + config.apiKeyHint : '尚未配置 API Key'}
+                              </span>
+                              {isDefault && <span>默认{configModality.label}</span>}
+                            </div>
+                          </div>
+                          <div className="model-config-actions">
+                            {!isDefault && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                onClick={() => void makeDefault(config)}
+                                disabled={Boolean(defaultingId)}
+                              >
+                                {isSettingDefault ? <LoaderCircle size={13} className="spin" /> : <Star size={13} />}
+                                设为默认{configModality.shortLabel}
+                              </button>
+                            )}
+                            <button type="button" className="btn btn-secondary" onClick={() => openEdit(config)}>
+                              <Pencil size={13} />
+                              编辑
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn subtle model-config-delete"
+                              onClick={() => setDeleteTarget(config)}
+                              aria-label={'删除模型配置 ' + config.name}
+                              title="删除模型配置"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        </article>
+                      );
+                    })}
                   </div>
-                </article>
+                </div>
               );
             })}
           </div>
@@ -370,7 +486,7 @@ export function ModelConfigManager() {
             添加模型配置
           </button>
           <Link to="/agents" className="text-link">
-            为 Bot 设置专属模型 →
+            为 Bot 分配模型 →
           </Link>
         </div>
 
@@ -379,9 +495,10 @@ export function ModelConfigManager() {
             <ShieldCheck size={21} />
           </span>
           <div>
-            <strong>模型配置按 Bot 独立选择</strong>
+            <strong>按类型设置默认，按 Bot 指定专属模型</strong>
             <p>
-              每个模型配置保存自己的服务商、Base URL、模型名称和 API Key。Bot 配置的「模型」中可选「跟随默认」或任意一个专属模型；密钥仅保存在本机数据文件，前端只显示末尾四位。
+              文本模型用于对话与推理，图片模型与视频模型分别走自己的生成接口。每种模型类型独立保存默认配置；
+              Bot 配置里可以分别为它选择文本、图片和视频的专属模型。API Key 仅保存在本机数据文件，前端只显示末尾四位。
             </p>
           </div>
         </div>
@@ -391,7 +508,7 @@ export function ModelConfigManager() {
         open={editorOpen}
         onClose={closeEditor}
         title={editing ? '编辑模型配置' : '添加模型配置'}
-        subtitle="每个配置都是一套独立的服务商、模型名称、接口地址与 API Key，可在 Bot 中单独指定。"
+        subtitle="按模型类型选择对应接口：文本走 Chat Completions、图片走 Images、视频走 Videos。每种类型有独立的默认配置。"
         width="lg"
         footer={
           <div className="drawer-footer-row">
@@ -426,6 +543,42 @@ export function ModelConfigManager() {
       >
         {form && (
           <form id="model-config-form" className="form-stack" onSubmit={saveModelConfig}>
+            <div className="field">
+              <span className="field-label">
+                模型类型 <i>*</i>
+                <small>按能力分流到对应 API 接口</small>
+              </span>
+              <div className="modality-picker" role="group" aria-label="选择模型类型">
+                {MODALITY_ORDER.map((modality) => {
+                  const meta = MODALITY_META[modality];
+                  const Icon = meta.Icon;
+                  const active = form.modality === modality;
+                  return (
+                    <button
+                      key={modality}
+                      type="button"
+                      className={cn('modality-choice', 'is-' + modality, active && 'is-active')}
+                      onClick={() => selectModality(modality)}
+                      aria-pressed={active}
+                    >
+                      <span className="modality-choice-icon">
+                        <Icon size={18} />
+                      </span>
+                      <span>
+                        <strong>{meta.label}</strong>
+                        <small>{meta.hint}</small>
+                      </span>
+                      <span className="modality-choice-mark">{active && <CircleCheck size={14} />}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="field-help">
+                当前类型的接口：<code>{MODALITY_META[form.modality].api}</code> ·{' '}
+                <code>{MODALITY_META[form.modality].path}</code>
+              </span>
+            </div>
+
             <label className="field">
               <span className="field-label">
                 配置名称 <i>*</i>
@@ -464,7 +617,11 @@ export function ModelConfigManager() {
                       </span>
                       <span className="provider-choice-copy">
                         <strong>{preset.label}</strong>
-                        <small>{preset.description}</small>
+                        <small>
+                          {form.modality === 'text'
+                            ? preset.description
+                            : `使用 ${MODALITY_META[form.modality].api} 接口，请确认该服务商支持此协议`}
+                        </small>
                       </span>
                       <span className="provider-radio">{active && <CircleCheck size={12} />}</span>
                     </button>
@@ -486,7 +643,10 @@ export function ModelConfigManager() {
                   spellCheck={false}
                   autoComplete="off"
                 />
-                <span className="field-help">兼容 OpenAI Chat Completions 协议即可</span>
+                <span className="field-help">
+                  兼容 OpenAI {MODALITY_META[form.modality].api} 协议的 Base URL，自动补全
+                  {MODALITY_META[form.modality].path}
+                </span>
               </label>
               <label className="field">
                 <span className="field-label">模型名称</span>
@@ -496,7 +656,7 @@ export function ModelConfigManager() {
                     setForm({ ...form, model: event.target.value });
                     if (error) setError('');
                   }}
-                  placeholder="deepseek-chat"
+                  placeholder={MODALITY_META[form.modality].placeholder}
                   spellCheck={false}
                   autoComplete="off"
                 />
@@ -564,6 +724,11 @@ export function ModelConfigManager() {
               </span>
             </label>
 
+            <p className="model-test-note">
+              连接测试：文本模型发送一次最短对话；图片模型发起一次最小图片生成；视频模型只查询模型列表，
+              不发起实际视频生成。
+            </p>
+
             {feedback && (
               <div className={cn('connection-feedback', `is-${feedback.tone}`)} role="status">
                 {feedback.tone === 'success' ? <CircleCheck size={17} /> : <CircleAlert size={17} />}
@@ -578,7 +743,7 @@ export function ModelConfigManager() {
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         title="删除这个模型配置？"
-        description={`删除「${deleteTarget?.name || ''}」后，使用它的 Bot 将改为跟随默认模型；这个操作不会删除 Bot。`}
+        description={`删除「${deleteTarget?.name || ''}」后，使用它的 Bot 将改为跟随该类型的默认模型；这个操作不会删除 Bot。`}
         confirmLabel={deleting ? '正在删除…' : '删除模型配置'}
         loading={deleting}
         onConfirm={() => void confirmDelete()}
