@@ -278,7 +278,7 @@ function SettingsInner({
       syncFromSettings(response.settings);
       setFeedback(null);
       setResetOpen(false);
-      toast('演示数据已恢复，模型服务配置保持不变');
+      toast('工作区已清空为生产初始状态，模型服务配置保持不变');
     } catch (error) {
       toast(error instanceof Error ? error.message : '重置失败，请稍后重试。', 'error');
     } finally {
@@ -290,7 +290,7 @@ function SettingsInner({
     const payload = {
       exportedAt: new Date().toISOString(),
       application: 'Agent Bot Workbench',
-      version: '1.0.0',
+      version: '1.5.0',
       state,
     };
     downloadTextFile(`agent-bot-workspace-${localDateKey()}.json`, JSON.stringify(payload, null, 2));
@@ -298,7 +298,8 @@ function SettingsInner({
   };
 
   const totalTokens = agents.reduce((sum, agent) => sum + (agent.stats?.tokens || 0), 0);
-  const usingDemo = settings.demoMode || !settings.hasApiKey;
+  const usingDemo = settings.demoMode;
+  const modelServiceReady = settings.hasApiKey && !settings.demoMode;
   const ActiveProviderIcon = PROVIDER_ICONS[settings.provider];
   const activeProvider = PROVIDER_PRESETS[settings.provider];
   const workspaceDirty =
@@ -583,7 +584,7 @@ function SettingsInner({
               </span>
               <div>
                 <h2>本地数据</h2>
-                <p>工作区数据保存在本机的 JSON 文件中。你可以导出备份，或恢复为最初的数据。</p>
+                <p>工作区数据保存在本机的 JSON 文件中。你可以导出备份，或清空数据后从空白生产工作区重新开始。</p>
               </div>
             </header>
             <div className="data-actions-row">
@@ -605,8 +606,8 @@ function SettingsInner({
                   <Trash2 size={19} />
                 </span>
                 <div>
-                  <strong>恢复演示数据</strong>
-                  <p>清除当前工作区中的修改并回到初始示例；模型服务配置会被保留。</p>
+                  <strong>清空工作区数据</strong>
+                  <p>清空 Bot、任务、知识文档、对话、协作组、产物空间与日志，从空白生产工作区重新开始。团队助手会重置，模型配置会保留。</p>
                 </div>
                 <button type="button" className="btn btn-danger-outline" onClick={() => setResetOpen(true)}>
                   <RotateCcw size={15} />
@@ -618,7 +619,7 @@ function SettingsInner({
 
           <div className="settings-version-row">
             <span>Agent Bot Workbench</span>
-            <span>v1.0.0</span>
+            <span>v1.5.0</span>
             <span>本地优先 · 数据由你掌控</span>
           </div>
         </div>
@@ -633,14 +634,20 @@ function SettingsInner({
               >
                 <ActiveProviderIcon size={26} />
               </span>
-              <span className={cn('service-state-chip', usingDemo ? 'is-demo' : 'is-live')}>
+              <span className={cn('service-state-chip', modelServiceReady ? 'is-live' : 'is-demo')}>
                 <i />
-                {usingDemo ? '演示模式' : '模型服务已接入'}
+                {usingDemo ? '演示模式' : modelServiceReady ? '模型服务已接入' : '等待配置 API Key'}
               </span>
             </div>
             <h3>{activeProvider?.label || '模型服务'}</h3>
             <p className="active-model-name">{MODEL_LABELS[settings.model] || settings.model}</p>
-            <p className="active-provider-desc">{usingDemo ? '回复由本地模板生成，适合先体验工作流。' : '智能体将调用已配置的模型服务进行实时推理。'}</p>
+            <p className="active-provider-desc">
+              {usingDemo
+                ? '回复由本地模板生成，适合先体验工作流。'
+                : modelServiceReady
+                  ? '智能体将调用已配置的模型服务进行实时推理。'
+                  : '填写 API Key 并保存后，Bot 才会开始真实对话。'}
+            </p>
             <div className="active-detail-list">
               <div>
                 <span>工作区</span>
@@ -678,9 +685,9 @@ function SettingsInner({
 
       <ConfirmDialog
         open={resetOpen}
-        title="恢复为演示数据？"
-        description="当前工作区中的智能体、任务、对话、知识文档与运行日志都会被示例数据替换。你的模型服务配置会保留。此操作无法撤销，建议先导出备份。"
-        confirmLabel={resetting ? '正在恢复…' : '恢复演示数据'}
+        title="清空工作区数据？"
+        description="当前工作区中的 Bot、任务、对话、知识文档、协作组、产物空间与运行日志都会被清空，只保留团队助手和模型服务配置，并回到空白生产工作区。此操作无法撤销，建议先导出备份。"
+        confirmLabel={resetting ? '正在清空…' : '清空工作区'}
         loading={resetting}
         onConfirm={() => void resetDemoData()}
         onClose={() => {

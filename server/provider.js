@@ -16,7 +16,8 @@ function buildEndpoint(baseUrl) {
 }
 
 function buildSystemPrompt(agent, db) {
-  const docs = (db.documents || []).filter((doc) => doc.enabled);
+  const selectedKnowledge = new Set(Array.isArray(agent.knowledgeIds) ? agent.knowledgeIds : []);
+  const docs = (db.documents || []).filter((doc) => doc.enabled && selectedKnowledge.has(doc.id));
   let knowledge = '';
   if (docs.length) {
     const budget = 8000;

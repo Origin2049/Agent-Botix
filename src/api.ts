@@ -27,6 +27,10 @@ function apiUrl(path: string): string {
   return path.startsWith('/api') ? `${apiBase}${path.slice(4)}` : path;
 }
 
+export function artifactFileUrl(id: string, download = false): string {
+  return apiUrl(`/api/artifacts/${encodeURIComponent(id)}/content${download ? '?download=1' : ''}`);
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   let response: Response;
   try {
@@ -175,6 +179,20 @@ export const api = {
     }),
   deleteCapability: (id: string) =>
     request<StateResponse>(`/api/capabilities/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  createArtifactSpace: (data: { name: string; description: string }) =>
+    request<StateResponse & { id: string }>('/api/artifact-spaces', jsonBody(data)),
+  updateArtifactSpace: (id: string, data: Record<string, unknown>) =>
+    request<StateResponse>(`/api/artifact-spaces/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  deleteArtifactSpace: (id: string) =>
+    request<StateResponse>(`/api/artifact-spaces/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  addArtifact: (spaceId: string, data: { fileName: string; data: string; description?: string }) =>
+    request<StateResponse & { id: string }>(`/api/artifact-spaces/${encodeURIComponent(spaceId)}/artifacts`, jsonBody(data)),
+  deleteArtifact: (id: string) =>
+    request<StateResponse>(`/api/artifacts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   createWorkgroup: (data: { title: string; brief: string }) =>
     request<StateResponse & { id: string }>('/api/workgroups', jsonBody(data)),

@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { createSeed, localDateKey } from './seed.js';
+import { createProductionState, localDateKey } from './seed.js';
 import { ensureCollaborationState } from './workgroups.js';
 import { ensureCapabilityState } from './capabilities.js';
+import { ensureArtifactState } from './artifacts.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DATA_DIR = path.join(__dirname, '..', 'data');
@@ -17,7 +18,7 @@ let db = null;
 function loadDb() {
   fs.mkdirSync(dataDir, { recursive: true });
   if (!fs.existsSync(dbPath)) {
-    const seed = createSeed();
+    const seed = createProductionState();
     fs.writeFileSync(dbPath, JSON.stringify(seed, null, 2), 'utf8');
     return seed;
   }
@@ -32,7 +33,7 @@ function loadDb() {
     } catch {
       // Ignore backup failures; the workspace can always be re-seeded.
     }
-    const seed = createSeed();
+    const seed = createProductionState();
     fs.writeFileSync(dbPath, JSON.stringify(seed, null, 2), 'utf8');
     console.warn(`[store] 数据文件无法读取，已备份并重新初始化：${error.message}`);
     return seed;
@@ -80,8 +81,8 @@ export function saveDb() {
 
 export function resetDb({ preserveSettings = true } = {}) {
   const previousSettings = preserveSettings ? ensureDb()?.settings : null;
-  db = createSeed();
-  if (previousSettings) db.settings = { ...db.settings, ...previousSettings };
+  db = createProductionState();
+  if (previousSettings) db.settings = { ...db.settings, ...previousSettings, demoMode: false };
   saveDb();
   return db;
 }
@@ -98,6 +99,8 @@ export function publicState() {
   const current = ensureDb();
   if (ensureCollaborationState(current)) saveDb();
   if (ensureCapabilityState(current)) saveDb();
+  if (ensureArtifactState(current)) saveDb();
+  if (ensureAgentConfigFields(current)) saveDb();
   const { apiKey = '', ...settings } = current.settings || {};
   return {
     settings: {
@@ -113,6 +116,7 @@ export function publicState() {
     sessions: current.sessions,
     logs: current.logs,
     workgroups: current.workgroups || [],
+    artifactSpaces: current.artifactSpaces || [],
     metrics: current.metrics,
     seededAt: current.seededAt || null,
   };
@@ -161,10 +165,30 @@ export function findSession(sessionId) {
 export function handleMissingDbField() {
   const current = ensureDb();
   if (!Array.isArray(current.metrics?.daily)) {
-    const seed = createSeed();
-    current.metrics = seed.metrics;
+    current.metrics = { daily: [] };
     saveDb();
   }
   if (ensureCollaborationState(current)) saveDb();
   if (ensureCapabilityState(current)) saveDb();
+  if (ensureArtifactState(current)) saveDb();
+  if (ensureAgentConfigFields(current)) saveDb();
+}
+
+export function ensureAgentConfigFields(db) {
+  let changed = false;
+  for (const agent of db.agents || []) {
+    if (!Array.isArray(agent.tools)) {
+      agent.tools = [];
+      changed = true;
+    }
+    if (!Array.isArray(agent.plugins)) {
+      agent.plugins = [];
+      changed = true;
+    }
+    if (!Array.isArray(agent.knowledgeIds)) {
+      agent.knowledgeIds = [];
+      changed = true;
+    }
+  }
+  return changed;
 }

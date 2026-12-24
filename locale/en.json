@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Agent Bot workbench",
-    "description": "A dedicated main-panel workbench for your AI agent team: overview, agents, streaming chat, tasks, approval-gated workgroups, Skill and plugin imports, knowledge, logs, and local settings. Import Skills/plugins from a ZIP or GitHub repository; only enabled and authorized entries enter the Bot call allow-list. Open it from the Agent Bot workbench icon in the sidebar. Data lives under DSH_HOME/agent-bot-workbench; demo mode needs no API key. This version has no external tool executor: imports are parsed and configured, never executed, and DSH's own settings are not modified."
+    "description": "A dedicated main-panel workbench for your AI agent team: overview, agents, streaming chat, tasks, approval-gated workgroups, Skill and plugin imports, knowledge, project artifact spaces, logs, and local settings. A Bot must define its role setting, toolbox, and knowledge base; artifact spaces hold documents, code, images, and videos. Import Skills/plugins from a ZIP or GitHub repository; only enabled and authorized entries enter the Bot call allow-list. Open it from the Agent Bot workbench icon in the sidebar. Data lives under DSH_HOME/agent-bot-workbench and starts as a clean production workspace with no sample records. This version has no external tool executor: imports are parsed and configured, never executed, and DSH's own settings are not modified."
   }
 }

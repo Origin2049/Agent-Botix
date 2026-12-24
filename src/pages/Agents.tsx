@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Bot,
   Check,
   ChevronDown,
+  FileText,
   LoaderCircle,
   MessageSquarePlus,
   Plus,
+  Puzzle,
   Search,
   Settings2,
   Sparkles,
@@ -41,13 +43,15 @@ interface AgentFormState {
   color: string;
   icon: string;
   tools: string[];
+  plugins: string[];
+  knowledgeIds: string[];
   temperature: number;
 }
 
 const DEFAULT_PROMPT =
   '你是一位专业、可靠的团队搭档。先理解用户的目标与上下文，再给出清晰、可执行的回答。回答时先给结论，再说明依据与下一步；不确定时明确说明，不编造事实。';
 
-function createBlankForm(agentCount: number, defaultModel: string, tools: ToolItem[]): AgentFormState {
+function createBlankForm(agentCount: number, defaultModel: string): AgentFormState {
   return {
     name: '',
     role: '',
@@ -56,7 +60,9 @@ function createBlankForm(agentCount: number, defaultModel: string, tools: ToolIt
     model: defaultModel,
     color: AGENT_COLORS[agentCount % AGENT_COLORS.length],
     icon: 'sparkles',
-    tools: tools.filter((tool) => tool.enabled && tool.id === 'file-reader').map((tool) => tool.id),
+    tools: [],
+    plugins: [],
+    knowledgeIds: [],
     temperature: 0.6,
   };
 }
@@ -71,6 +77,8 @@ function formFromAgent(agent: Agent): AgentFormState {
     color: agent.color,
     icon: agent.icon,
     tools: [...agent.tools],
+    plugins: [...(agent.plugins || [])],
+    knowledgeIds: [...(agent.knowledgeIds || [])],
     temperature: agent.temperature,
   };
 }
@@ -93,11 +101,11 @@ export function AgentsPage() {
   const [deleting, setDeleting] = useState(false);
 
   if (!state) return null;
-  const { agents, tools, settings } = state;
+  const { agents, tools, settings, managedPlugins, documents } = state;
 
   const openCreate = () => {
     setEditing(null);
-    setForm(createBlankForm(agents.length, settings.model, tools));
+    setForm(createBlankForm(agents.length, settings.model));
     setFormError('');
     setDrawerOpen(true);
   };
@@ -179,6 +187,20 @@ export function AgentsPage() {
       setFormError('请填写它的角色，例如「内容策划」。');
       return;
     }
+    if (editing?.kind !== 'assistant') {
+      if (!form.systemPrompt.trim()) {
+        setFormError('硬性配置未完成：请填写「角色设定」中的 System Prompt。');
+        return;
+      }
+      if (form.tools.length + form.plugins.length === 0) {
+        setFormError('硬性配置未完成：请在「工具箱配置」中至少选择一个 Skill 或插件。');
+        return;
+      }
+      if (form.knowledgeIds.length === 0) {
+        setFormError('硬性配置未完成：请在「知识库配置」中至少选择一篇知识文档。');
+        return;
+      }
+    }
     setSaving(true);
     setFormError('');
     try {
@@ -191,6 +213,8 @@ export function AgentsPage() {
         color: form.color,
         icon: form.icon,
         tools: form.tools,
+        plugins: form.plugins,
+        knowledgeIds: form.knowledgeIds,
         temperature: form.temperature,
       };
       const response = editing
@@ -248,7 +272,7 @@ export function AgentsPage() {
       <PageHeader
         eyebrow="TEAM BUILDER"
         title="团队创建"
-        subtitle="为不同任务搭配合适的专家，组建你的 Bot 团队，管理它们的模型、Skill 与工作准则。"
+        subtitle="为每个 Bot 完成角色设定、工具箱配置与知识库配置，组建能真正进入生产的 AI 团队。"
       >
         <button type="button" className="btn btn-primary" onClick={openCreate}>
           <Plus size={17} />
@@ -321,7 +345,7 @@ export function AgentsPage() {
           <EmptyState
             icon={Bot}
             title="还没有智能体"
-            description="创建第一位 AI 搭档，为它设定角色、模型与可用 Skill。"
+            description="创建第一位 AI 搭档，为它配置角色设定、工具箱与知识库。"
             action={
               <button type="button" className="btn btn-primary" onClick={openCreate}>
                 <Plus size={16} />
@@ -456,7 +480,7 @@ export function AgentsPage() {
         open={drawerOpen}
         onClose={closeDrawer}
         title={editing ? '编辑智能体' : '创建智能体'}
-        subtitle={editing ? '调整模型、Skill 与工作准则，让搭档更贴合你的协作方式。' : '从角色与工作准则开始，把一位新搭档带进团队。'}
+        subtitle="角色设定、工具箱配置、知识库配置为硬性必填项；完成这三项后，Bot 才能开始工作。"
         width="lg"
         footer={
           <div className="drawer-footer-row">
@@ -509,27 +533,16 @@ export function AgentsPage() {
                 <span>01</span>
                 基本信息
               </div>
-              <div className="form-grid-2">
-                <label className="field">
-                  <span className="field-label">名称 <i>*</i></span>
-                  <input
-                    value={form.name}
-                    onChange={(event) => updateForm('name', event.target.value)}
-                    placeholder="例如：小满"
-                    maxLength={40}
-                    autoFocus
-                  />
-                </label>
-                <label className="field">
-                  <span className="field-label">角色 <i>*</i></span>
-                  <input
-                    value={form.role}
-                    onChange={(event) => updateForm('role', event.target.value)}
-                    placeholder="例如：内容策划"
-                    maxLength={40}
-                  />
-                </label>
-              </div>
+              <label className="field">
+                <span className="field-label">名称 <i>*</i></span>
+                <input
+                  value={form.name}
+                  onChange={(event) => updateForm('name', event.target.value)}
+                  placeholder="例如：小满"
+                  maxLength={40}
+                  autoFocus
+                />
+              </label>
               <label className="field">
                 <span className="field-label">一句话介绍</span>
                 <input
@@ -583,8 +596,33 @@ export function AgentsPage() {
             <div className="form-section">
               <div className="form-section-title">
                 <span>02</span>
-                模型与工作准则
+                角色设定
+                <em className="required-badge">必填</em>
               </div>
+              <label className="field">
+                <span className="field-label">
+                  角色 <i>*</i>
+                  <small>这个 Bot 的岗位与职责</small>
+                </span>
+                <input
+                  value={form.role}
+                  onChange={(event) => updateForm('role', event.target.value)}
+                  placeholder="例如：用户研究负责人"
+                  maxLength={40}
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">
+                  System Prompt <i>*</i>
+                  <small>定义角色视角、语气、输出结构与边界</small>
+                </span>
+                <textarea
+                  value={form.systemPrompt}
+                  onChange={(event) => updateForm('systemPrompt', event.target.value)}
+                  placeholder={DEFAULT_PROMPT}
+                  rows={6}
+                />
+              </label>
               <div className="form-grid-2">
                 <label className="field">
                   <span className="field-label">模型</span>
@@ -618,26 +656,33 @@ export function AgentsPage() {
                   <span className="range-scale"><span>更稳定</span><span>更灵活</span></span>
                 </label>
               </div>
-              <label className="field">
-                <span className="field-label">
-                  System Prompt
-                  <small>定义角色、语气、输出结构与边界</small>
-                </span>
-                <textarea
-                  value={form.systemPrompt}
-                  onChange={(event) => updateForm('systemPrompt', event.target.value)}
-                  placeholder={DEFAULT_PROMPT}
-                  rows={6}
-                />
-              </label>
             </div>
 
             <div className="form-section">
               <div className="form-section-title">
                 <span>03</span>
-                可用 Skill
-                <small>已选 {form.tools.length} 项</small>
+                工具箱配置
+                <em className="required-badge">必填</em>
+                <small>已选 {form.tools.length + form.plugins.length} 项</small>
               </div>
+              <div className="toolbox-subhead">
+                <div>
+                  <strong>Skill</strong>
+                  <span>已选 {form.tools.length} 项</span>
+                </div>
+                <Link to="/tools" className="text-link">
+                  管理 Skill →
+                </Link>
+              </div>
+              {tools.length === 0 && (
+                <div className="form-empty-note">
+                  <Sparkles size={17} />
+                  <span>还没有 Skill。请先到 Skill 管理导入 ZIP 或 GitHub 项目。</span>
+                  <Link to="/tools" className="text-link">
+                    去导入 →
+                  </Link>
+                </div>
+              )}
               <div className="tool-check-grid">
                 {tools.map((tool) => {
                   const ToolIcon = getToolIcon(tool.icon);
@@ -670,9 +715,125 @@ export function AgentsPage() {
                   );
                 })}
               </div>
+              <div className="toolbox-subhead">
+                <div>
+                  <strong>插件</strong>
+                  <span>已选 {form.plugins.length} 项</span>
+                </div>
+                <Link to="/plugins" className="text-link">
+                  管理插件 →
+                </Link>
+              </div>
+              {managedPlugins.length === 0 ? (
+                <div className="form-empty-note">
+                  <Puzzle size={17} />
+                  <span>还没有工作区插件。可到插件管理用 ZIP 或 GitHub 项目导入。</span>
+                  <Link to="/plugins" className="text-link">
+                    去导入 →
+                  </Link>
+                </div>
+              ) : (
+                <div className="tool-check-grid">
+                  {managedPlugins.map((plugin) => {
+                    const accent = plugin.accent || '#5B8FF9';
+                    const selected = form.plugins.includes(plugin.id);
+                    return (
+                      <label
+                        key={plugin.id}
+                        className={cn('tool-check', selected && 'is-selected', !plugin.enabled && 'is-disabled-global')}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          onChange={(event) => {
+                            const checked = event.target.checked;
+                            updateForm(
+                              'plugins',
+                              checked
+                                ? [...form.plugins, plugin.id]
+                                : form.plugins.filter((id) => id !== plugin.id),
+                            );
+                          }}
+                        />
+                        <span className="tool-check-icon" style={{ color: accent, background: `${accent}18` }}>
+                          <Puzzle size={16} />
+                        </span>
+                        <span className="tool-check-copy">
+                          <strong>{plugin.title}</strong>
+                          <small>{plugin.enabled ? '已导入插件 · 已启用' : '已导入插件 · 工作区已停用'}</small>
+                        </span>
+                        <span className="tool-check-box">{selected && <Check size={13} />}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
               <p className="form-hint">
-                Skill 处于停用状态时，智能体暂时无法使用它。你可以在「Skill 管理」中统一启用。
+                工具箱可同时配置 Skill 与插件，至少选择 1 项。只有工作区中也已启用的项才会生效；停用后 Bot 会立即失去该能力。
               </p>
+            </div>
+
+            <div className="form-section">
+              <div className="form-section-title">
+                <span>04</span>
+                知识库配置
+                <em className="required-badge">必填</em>
+                <small>已选 {form.knowledgeIds.length} 篇</small>
+              </div>
+              {documents.length === 0 ? (
+                <div className="form-empty-note">
+                  <FileText size={17} />
+                  <span>还没有知识文档。要配置 Bot，请先创建或导入至少一篇知识文档。</span>
+                  <Link to="/knowledge?new=1" className="text-link">
+                    去创建 →
+                  </Link>
+                </div>
+              ) : (
+                <div className="tool-check-grid">
+                  {documents.map((document) => {
+                    const selected = form.knowledgeIds.includes(document.id);
+                    return (
+                      <label
+                        key={document.id}
+                        className={cn(
+                          'tool-check',
+                          selected && 'is-selected',
+                          !document.enabled && 'is-disabled-global',
+                        )}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          onChange={(event) => {
+                            const checked = event.target.checked;
+                            updateForm(
+                              'knowledgeIds',
+                              checked
+                                ? [...form.knowledgeIds, document.id]
+                                : form.knowledgeIds.filter((id) => id !== document.id),
+                            );
+                          }}
+                        />
+                        <span
+                          className="tool-check-icon"
+                          style={{ color: '#5F805A', background: '#edf5e3' }}
+                        >
+                          <FileText size={16} />
+                        </span>
+                        <span className="tool-check-copy">
+                          <strong>{document.title}</strong>
+                          <small>
+                            {document.category || '未分类'} · {document.enabled ? '已启用' : '已停用'} ·{' '}
+                            {document.source === 'import' ? '导入文档' : '手动创建'}
+                          </small>
+                        </span>
+                        <span className="tool-check-box">{selected && <Check size={13} />}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+              <p className="form-hint">只把已选且启用的知识文档加入该 Bot 的上下文；未选中的知识不会发送给它。</p>
             </div>
 
             {formError && <div className="form-error-banner">{formError}</div>}

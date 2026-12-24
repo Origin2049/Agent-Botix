@@ -124,6 +124,8 @@ export function createAssistantAgent(now = new Date()) {
     icon: 'workflow',
     status: 'online',
     tools: ['file-reader', 'data-analysis', 'memory'],
+    plugins: [],
+    knowledgeIds: [],
     temperature: 0.35,
     createdAt: now.toISOString(),
     stats: { conversations: 0, successRate: 100, avgResponse: 0.8, tokens: 0 },

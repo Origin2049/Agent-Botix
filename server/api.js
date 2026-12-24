@@ -1,4 +1,5 @@
 import express from 'express';
+import fs from 'node:fs';
 import {
   addLog,
   bumpToday,
@@ -32,6 +33,18 @@ import {
   importSkillsAndPluginsFromGitHub,
   importSkillsAndPluginsFromZip,
 } from './capabilities.js';
+import {
+  ArtifactError,
+  addArtifact,
+  artifactFilePath,
+  contentDisposition,
+  createArtifactSpace,
+  deleteArtifact,
+  deleteArtifactSpace,
+  findArtifact,
+  findArtifactSpace,
+  updateArtifactSpace,
+} from './artifacts.js';
 
 export function createApiApp(options = {}) {
   const app = express();
@@ -79,6 +92,37 @@ function makeSessionTitle(text) {
 function clampTemperature(value, fallback = 0.6) {
   const n = toNumber(value, fallback);
   return Math.min(1.5, Math.max(0, Math.round(n * 100) / 100));
+}
+
+function uniqueStringIds(value) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((item) => typeof item === 'string'))];
+}
+
+/**
+ * A production Bot must have the three hard requirements configured:
+ * role setting, toolbox (any Skill and/or plugin), and knowledge base.
+ */
+function validateAgentRequirements(db, candidate) {
+  if (!cleanText(candidate.role, 40)) return '请先填写角色设定：这个 Bot 的岗位与职责。';
+  if (!cleanText(candidate.systemPrompt, 6000)) return '请填写角色设定中的 System Prompt。';
+  if (!Array.isArray(candidate.tools) || !Array.isArray(candidate.plugins)) return '工具箱配置格式不正确。';
+  if (candidate.tools.length + candidate.plugins.length === 0) {
+    return '硬性配置未完成：请在「工具箱配置」中至少选择一个 Skill 或插件。';
+  }
+  const skillIds = new Set((db.tools || []).map((tool) => tool.id));
+  const pluginIds = new Set((db.managedPlugins || []).map((plugin) => plugin.id));
+  const invalidSkill = candidate.tools.find((id) => !skillIds.has(id));
+  if (invalidSkill) return `工具箱中有已不存在的 Skill：${invalidSkill}。请重新选择。`;
+  const invalidPlugin = candidate.plugins.find((id) => !pluginIds.has(id));
+  if (invalidPlugin) return `工具箱中有已不存在的插件：${invalidPlugin}。请重新选择。`;
+  if (!Array.isArray(candidate.knowledgeIds) || candidate.knowledgeIds.length === 0) {
+    return '硬性配置未完成：请在「知识库配置」中至少选择一篇知识文档。';
+  }
+  const documentIds = new Set((db.documents || []).map((document) => document.id));
+  const invalidDocument = candidate.knowledgeIds.find((id) => !documentIds.has(id));
+  if (invalidDocument) return `知识库配置中有已不存在的文档：${invalidDocument}。请重新选择。`;
+  return '';
 }
 
 function writeEvent(res, event, data) {
@@ -135,26 +179,41 @@ app.post('/api/agents', (req, res) => {
   const name = cleanText(body.name, 40);
   const role = cleanText(body.role, 40);
   if (!name) return fail(res, 400, '请填写智能体名称。');
-  if (!role) return fail(res, 400, '请填写智能体角色。');
-  const validTools = new Set(db.tools.map((tool) => tool.id));
-  const tools = Array.isArray(body.tools) ? body.tools.filter((id) => validTools.has(id)) : [];
+  if (
+    (body.tools !== undefined && !Array.isArray(body.tools)) ||
+    (body.plugins !== undefined && !Array.isArray(body.plugins)) ||
+    (body.knowledgeIds !== undefined && !Array.isArray(body.knowledgeIds))
+  ) {
+    return fail(res, 400, '工具与知识库配置格式不正确。');
+  }
+  const systemPrompt = cleanText(body.systemPrompt, 6000);
+  const tools = uniqueStringIds(body.tools);
+  const plugins = uniqueStringIds(body.plugins);
+  const knowledgeIds = uniqueStringIds(body.knowledgeIds);
+  const requirement = validateAgentRequirements(db, { role, systemPrompt, tools, plugins, knowledgeIds });
+  if (requirement) return fail(res, 400, requirement);
   const agent = {
     id: newId('agent'),
     name,
     role,
     description: cleanText(body.description, 240) || `专注${role}工作的智能搭档。`,
-    systemPrompt: cleanText(body.systemPrompt, 6000) || `你是${name}，一名专业、可靠的${role}。请先理解用户目标，再给出清晰、可执行的回答。`,
+    systemPrompt,
     model: cleanText(body.model, 100) || db.settings.model,
     color: /^#[0-9a-fA-F]{6}$/.test(body.color || '') ? body.color : '#5B8FF9',
     icon: cleanText(body.icon, 40) || 'sparkles',
     status: 'online',
     tools,
+    plugins,
+    knowledgeIds,
     temperature: clampTemperature(body.temperature),
     createdAt: nowIso(),
     stats: { conversations: 0, successRate: 100, avgResponse: 1.2, tokens: 0 },
   };
   db.agents.push(agent);
-  addLog('info', '新建智能体', `创建智能体「${name}」，角色为${role}。`, { agentId: agent.id, duration: 0.3 });
+  addLog('info', '新建智能体', `创建智能体「${name}」，已配置角色设定、工具箱与知识库。`, {
+    agentId: agent.id,
+    duration: 0.3,
+  });
   saveDb();
   replyState(res, { id: agent.id });
 });
@@ -165,6 +224,28 @@ app.put('/api/agents/:id', (req, res) => {
   if (!agent) return fail(res, 404, '没有找到这个智能体。');
   const body = req.body || {};
   const previousStatus = agent.status;
+
+  if (
+    (body.tools !== undefined && !Array.isArray(body.tools)) ||
+    (body.plugins !== undefined && !Array.isArray(body.plugins)) ||
+    (body.knowledgeIds !== undefined && !Array.isArray(body.knowledgeIds))
+  ) {
+    return fail(res, 400, '工具与知识库配置格式不正确。');
+  }
+  const requirementTouched = ['role', 'systemPrompt', 'tools', 'plugins', 'knowledgeIds'].some(
+    (key) => body[key] !== undefined,
+  );
+  if (requirementTouched && agent.kind !== 'assistant') {
+    const candidate = {
+      role: body.role !== undefined ? cleanText(body.role, 40) : agent.role,
+      systemPrompt: body.systemPrompt !== undefined ? cleanText(body.systemPrompt, 6000) : agent.systemPrompt,
+      tools: body.tools !== undefined ? uniqueStringIds(body.tools) : agent.tools,
+      plugins: body.plugins !== undefined ? uniqueStringIds(body.plugins) : agent.plugins,
+      knowledgeIds: body.knowledgeIds !== undefined ? uniqueStringIds(body.knowledgeIds) : agent.knowledgeIds,
+    };
+    const requirement = validateAgentRequirements(db, candidate);
+    if (requirement) return fail(res, 400, requirement);
+  }
 
   if (body.name !== undefined) {
     const name = cleanText(body.name, 40);
@@ -183,10 +264,10 @@ app.put('/api/agents/:id', (req, res) => {
   if (body.icon !== undefined) agent.icon = cleanText(body.icon, 40) || 'sparkles';
   if (body.temperature !== undefined) agent.temperature = clampTemperature(body.temperature, agent.temperature);
   if (body.tools !== undefined) {
-    if (!Array.isArray(body.tools)) return fail(res, 400, '工具列表格式不正确。');
-    const validTools = new Set(db.tools.map((tool) => tool.id));
-    agent.tools = body.tools.filter((id) => validTools.has(id));
+    agent.tools = uniqueStringIds(body.tools);
   }
+  if (body.plugins !== undefined) agent.plugins = uniqueStringIds(body.plugins);
+  if (body.knowledgeIds !== undefined) agent.knowledgeIds = uniqueStringIds(body.knowledgeIds);
   if (body.status !== undefined) {
     if (!['online', 'paused'].includes(body.status)) return fail(res, 400, '智能体状态不正确。');
     agent.status = body.status;
@@ -440,6 +521,111 @@ app.delete('/api/capabilities/:id', (req, res) => {
     return;
   }
   fail(res, 404, '没有找到这个导入项目。');
+});
+
+// ───────────────────────────── Artifact spaces ─────────────────────────────
+
+const ARTIFACT_TYPE_LABELS = { document: '文档', code: '代码', image: '图片', video: '视频' };
+
+app.post('/api/artifact-spaces', (req, res) => {
+  const db = getDb();
+  try {
+    const space = createArtifactSpace(db, req.body || {});
+    addLog('info', '产物空间', `已按项目创建产物空间「${space.name}」。`, { duration: 0.3 });
+    saveDb();
+    replyState(res, { id: space.id });
+  } catch (error) {
+    if (error instanceof ArtifactError) return fail(res, error.status, error.message);
+    throw error;
+  }
+});
+
+app.put('/api/artifact-spaces/:id', (req, res) => {
+  const db = getDb();
+  const space = findArtifactSpace(db, req.params.id);
+  if (!space) return fail(res, 404, '没有找到这个产物空间。');
+  try {
+    updateArtifactSpace(db, space, req.body || {});
+    saveDb();
+    replyState(res);
+  } catch (error) {
+    if (error instanceof ArtifactError) return fail(res, error.status, error.message);
+    throw error;
+  }
+});
+
+app.delete('/api/artifact-spaces/:id', (req, res) => {
+  const db = getDb();
+  const space = findArtifactSpace(db, req.params.id);
+  if (!space) return fail(res, 404, '没有找到这个产物空间。');
+  try {
+    const removed = deleteArtifactSpace(db, space.id, getStorageInfo().dataDir);
+    addLog('info', '产物空间', `已删除产物空间「${removed.name}」及其中的 ${removed.artifacts.length} 个产物。`);
+    saveDb();
+    replyState(res);
+  } catch (error) {
+    if (error instanceof ArtifactError) return fail(res, error.status, error.message);
+    throw error;
+  }
+});
+
+app.post('/api/artifact-spaces/:id/artifacts', (req, res) => {
+  const db = getDb();
+  const space = findArtifactSpace(db, req.params.id);
+  if (!space) return fail(res, 404, '没有找到这个产物空间。');
+  try {
+    const body = req.body || {};
+    const artifact = addArtifact(
+      db,
+      space.id,
+      { fileName: body.fileName, data: body.data, description: body.description },
+      getStorageInfo().dataDir,
+    );
+    addLog(
+      'info',
+      '添加产物',
+      `产物空间「${space.name}」新增${ARTIFACT_TYPE_LABELS[artifact.type] || '产物'}《${artifact.name}》（${Math.max(1, Math.round(artifact.size / 1024))} KB）。`,
+      { duration: 0.3 },
+    );
+    saveDb();
+    replyState(res, { id: artifact.id, spaceId: space.id });
+  } catch (error) {
+    if (error instanceof ArtifactError) return fail(res, error.status, error.message);
+    console.error('[artifact upload error]', error);
+    return fail(res, 500, '保存产物失败，请稍后重试。');
+  }
+});
+
+app.delete('/api/artifacts/:id', (req, res) => {
+  const db = getDb();
+  try {
+    const { space, artifact } = deleteArtifact(db, req.params.id, getStorageInfo().dataDir);
+    addLog('info', '移除产物', `已从产物空间「${space.name}」移除《${artifact.name}》。`, { duration: 0.2 });
+    saveDb();
+    replyState(res);
+  } catch (error) {
+    if (error instanceof ArtifactError) return fail(res, error.status, error.message);
+    throw error;
+  }
+});
+
+app.get('/api/artifacts/:id/content', (req, res) => {
+  const db = getDb();
+  const found = findArtifact(db, req.params.id);
+  if (!found) return fail(res, 404, '没有找到这个产物。');
+  const filePath = artifactFilePath(getStorageInfo().dataDir, found.space.id, found.artifact);
+  if (!fs.existsSync(filePath)) return fail(res, 404, '这个产物的文件已经丢失。');
+  const download = req.query.download === '1' || req.query.download === 'true';
+  res.setHeader('Content-Type', found.artifact.mime || 'application/octet-stream');
+  res.setHeader(
+    'Content-Disposition',
+    contentDisposition(download ? 'attachment' : 'inline', found.artifact.fileName || found.artifact.name),
+  );
+  res.setHeader('Cache-Control', 'private, max-age=60');
+  res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'unsafe-inline'");
+  res.sendFile(filePath, (error) => {
+    if (error && !res.headersSent) fail(res, 404, '无法读取这个产物的文件。');
+  });
 });
 
 // ───────────────────────────── Documents ─────────────────────────────
@@ -899,7 +1085,7 @@ app.post('/api/settings/test', async (req, res) => {
 
 app.post('/api/reset', (_req, res) => {
   const db = resetDb({ preserveSettings: true });
-  addLog('info', '工作区重置', '演示数据已恢复为初始状态，模型服务配置保持不变。', { duration: 0.4 });
+  addLog('info', '工作区重置', '工作区已清空为生产初始状态，模型服务配置保持不变。', { duration: 0.4 });
   saveDb();
   replyState(res);
 });

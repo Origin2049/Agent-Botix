@@ -3,6 +3,8 @@ import { ArrowLeft, Compass } from 'lucide-react';
 import { Layout } from './components/Layout';
 import { ChatPage } from './pages/Chat';
 import { AgentsPage } from './pages/Agents';
+import { ArtifactSpaceDetailPage } from './pages/ArtifactSpaceDetail';
+import { ArtifactsPage } from './pages/Artifacts';
 import { KnowledgePage } from './pages/Knowledge';
 import { LogsPage } from './pages/Logs';
 import { OverviewPage } from './pages/Overview';
@@ -43,6 +45,8 @@ export function AppRoutes() {
         <Route path="tools" element={<ToolsPage />} />
         <Route path="plugins" element={<PluginsPage />} />
         <Route path="knowledge" element={<KnowledgePage />} />
+        <Route path="artifacts" element={<ArtifactsPage />} />
+        <Route path="artifacts/:spaceId" element={<ArtifactSpaceDetailPage />} />
         <Route path="logs" element={<LogsPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<NotFoundPage />} />

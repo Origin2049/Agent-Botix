@@ -4,11 +4,10 @@ import {
   BookOpen,
   Bot,
   ChevronRight,
-  ChevronsUpDown,
+  FolderKanban,
   ListTodo,
   Puzzle,
   Sparkles,
-  UsersRound,
   X,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -50,7 +49,7 @@ function NavItem({ to, label, icon: Icon, end, badge, onNavigate }: NavItemProps
 export function Sidebar({ open, onClose }: SidebarProps) {
   const { state } = useApp();
   if (!state) return null;
-  const { settings, agents, tasks } = state;
+  const { agents, tasks } = state;
 
   const openTasks = tasks.filter((task) => task.status !== 'done').length;
   const totalTokens = agents.reduce((sum, agent) => sum + (agent.stats?.tokens || 0), 0);
@@ -88,18 +87,7 @@ export function Sidebar({ open, onClose }: SidebarProps) {
           <NavItem to="/tools" label="Skill 管理" icon={Blocks} onNavigate={onClose} />
           <NavItem to="/plugins" label="插件管理" icon={Puzzle} onNavigate={onClose} />
           <NavItem to="/knowledge" label="知识库" icon={BookOpen} badge={state.documents.length} onNavigate={onClose} />
-          <NavLink
-            to="/settings"
-            className={({ isActive }) => cn('nav-item team-switch-item', isActive && 'active')}
-            onClick={onClose}
-            title={`团队切换 · ${settings.workspaceName}`}
-          >
-            <span className="nav-icon">
-              <UsersRound size={19} strokeWidth={2} />
-            </span>
-            <span className="nav-label">团队切换</span>
-            <ChevronsUpDown className="nav-trailing" size={15} aria-hidden="true" />
-          </NavLink>
+          <NavItem to="/artifacts" label="产物空间" icon={FolderKanban} onNavigate={onClose} />
         </div>
       </nav>
 

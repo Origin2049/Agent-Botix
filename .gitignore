@@ -2,6 +2,7 @@ node_modules/
 dist/
 data/db.json
 data/*.bak.json
+data/backups/
 .DS_Store
 *.log
 .vite/

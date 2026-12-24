@@ -5,6 +5,7 @@ import path from 'node:path';
 import JSZip from 'jszip';
 import { apply, API_PREFIX } from '../dsh/host.js';
 import { buildCapabilityPromptSection } from '../server/capabilities.js';
+import { buildMessages } from '../server/provider.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-bot-dsh-host-'));
 let route;
@@ -28,7 +29,7 @@ const ctx = {
       listBundles: async () => [
         {
           name: 'agent-bot-workbench',
-          version: '1.1.0',
+          version: '1.5.0',
           description: 'Workbench bundle',
           enabled: true,
           installed: true,
@@ -65,11 +66,29 @@ const server = http.createServer((req, res) => route.handler(req, res));
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const port = server.address().port;
 const base = `http://127.0.0.1:${port}${API_PREFIX}`;
+const json = async (method, url, body) => {
+  const response = await fetch(`${base}${url}`, {
+    method,
+    headers: body ? { 'content-type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch {
+    // Some content routes are not JSON; callers use fetch directly for those.
+  }
+  return { status: response.status, payload };
+};
 
-const state = await (await fetch(`${base}/api/state`)).json();
-console.log('state', state.agents.length, state.tasks.length, state.settings.workspaceName);
+const state = (await json('GET', '/api/state')).payload;
+console.log('production state', state.agents.length, state.tasks.length, state.documents.length, state.settings.demoMode, state.artifactSpaces.length);
+if (state.agents.length !== 1 || state.agents[0].kind !== 'assistant' || state.tasks.length !== 0 || state.documents.length !== 0) {
+  throw new Error('Expected the blank production workspace.');
+}
+if (state.settings.demoMode !== false) throw new Error('Production workspace should not start in demo mode.');
 
-const hostPlugins = await (await fetch(`${base}/api/host/plugins`)).json();
+const hostPlugins = (await json('GET', '/api/host/plugins')).payload;
 console.log(
   'host plugins',
   hostPlugins.available,
@@ -79,40 +98,65 @@ console.log(
 const outside = await fetch(`http://127.0.0.1:${port}/outside`);
 console.log('outside', outside.status, await outside.text());
 
-const sessionResponse = await fetch(`${base}/api/sessions`, {
-  method: 'POST',
-  headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ agentId: 'agent-content' }),
+const docResponse = await json('POST', '/api/documents', {
+  title: '交付手册',
+  category: '项目',
+  content: '生产知识基线：QUANTUM_RELEASE_CHECKLIST_2026。所有交付都必须检查此清单。',
 });
-const sessionState = await sessionResponse.json();
-console.log('created session', sessionState.id, Array.isArray(sessionState.agents));
+const documentId = docResponse.payload.id;
+console.log('document created', docResponse.status, Boolean(documentId));
+
+const incomplete = await json('POST', '/api/agents', {
+  name: '小满',
+  role: '内容策划',
+  systemPrompt: '你是一名内容策划，输出清晰、可执行的方案。',
+  tools: ['file-reader'],
+  plugins: [],
+  knowledgeIds: [],
+});
+console.log('agent requires knowledge', incomplete.status, incomplete.payload?.error);
+if (incomplete.status !== 400) throw new Error('Expected hard requirement validation to reject missing knowledge.');
+
+const agentResponse = await json('POST', '/api/agents', {
+  name: '小满',
+  role: '内容策划',
+  systemPrompt: '你是一名内容策划，输出清晰、可执行的方案。',
+  tools: ['file-reader'],
+  plugins: [],
+  knowledgeIds: [documentId],
+});
+const agentId = agentResponse.payload.id;
+const createdAgent = agentResponse.payload.agents.find((agent) => agent.id === agentId);
+console.log('agent created', agentResponse.status, createdAgent?.name, createdAgent?.knowledgeIds.length);
+if (agentResponse.status !== 200 || !createdAgent) throw new Error('Could not create configured agent.');
+
+await json('PUT', '/api/settings', { demoMode: true });
+const sessionResponse = await json('POST', '/api/sessions', { agentId });
+const sessionId = sessionResponse.payload.id;
+console.log('created session', sessionId, Array.isArray(sessionResponse.payload.agents));
 
 const chatResponse = await fetch(`${base}/api/chat`, {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ sessionId: sessionState.id, agentId: 'agent-content', content: '你好' }),
+  body: JSON.stringify({ sessionId, agentId, content: '你好' }),
 });
 const raw = await chatResponse.text();
 const events = [...raw.matchAll(/^event: (.+)$/gm)].map((match) => match[1]);
 console.log('chat', chatResponse.status, 'events', [...new Set(events)].join(','), 'has greeting', raw.includes('我是小满'));
 
-const after = await (await fetch(`${base}/api/state`)).json();
-console.log('session messages', after.sessions.find((session) => session.id === sessionState.id).messages.length);
+const after = (await json('GET', '/api/state')).payload;
+const prompt = buildMessages(after.agents.find((agent) => agent.id === agentId), { messages: [] }, after)[0].content;
+console.log('agent knowledge selected', prompt.includes('QUANTUM_RELEASE_CHECKLIST_2026'));
 
-const groupResponse = await fetch(`${base}/api/workgroups`, {
-  method: 'POST',
-  headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({
-    title: '协作流程测试',
-    brief: '为一次新品发布梳理目标用户、内容与渠道安排，并检查交付节点与验收标准。',
-  }),
+const groupResponse = await json('POST', '/api/workgroups', {
+  title: '协作流程测试',
+  brief: '为一次新品发布梳理目标用户、内容与渠道安排，并检查交付节点与验收标准。',
 });
-const groupState = await groupResponse.json();
-const groupId = groupState.id;
+const groupId = groupResponse.payload.id;
 for (let round = 0; round < 10; round += 1) {
   await fetch(`${base}/api/workgroups/${groupId}/advance`, { method: 'POST' });
 }
-const waitingState = await (await fetch(`${base}/api/state`)).json();
+const waitingState = (await json('GET', '/api/state')).payload;
 let waitingGroup = waitingState.workgroups.find((group) => group.id === groupId);
 const blocked = await fetch(`${base}/api/workgroups/${groupId}/advance`, { method: 'POST' });
 console.log(
@@ -123,7 +167,7 @@ console.log(
   'blocked=' + blocked.status,
 );
 await fetch(`${base}/api/workgroups/${groupId}/approve`, { method: 'POST' });
-const resumedState = await (await fetch(`${base}/api/state`)).json();
+const resumedState = (await json('GET', '/api/state')).payload;
 waitingGroup = resumedState.workgroups.find((group) => group.id === groupId);
 console.log(
   'workgroup approved',
@@ -151,12 +195,12 @@ capabilityZip.file(
 capabilityZip.file('demo-toolkit/cordis.patch.yml', '- insert: []\n');
 capabilityZip.file('demo-toolkit/locale/zh.json', JSON.stringify({ meta: { title: '演示工具箱', description: '受插件管理控制' } }));
 const capabilityBuffer = await capabilityZip.generateAsync({ type: 'nodebuffer' });
-const importResponse = await fetch(`${base}/api/capabilities/import`, {
-  method: 'POST',
-  headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ source: 'zip', fileName: 'demo-pack.zip', data: capabilityBuffer.toString('base64') }),
+const importResponse = await json('POST', '/api/capabilities/import', {
+  source: 'zip',
+  fileName: 'demo-pack.zip',
+  data: capabilityBuffer.toString('base64'),
 });
-const imported = await importResponse.json();
+const imported = importResponse.payload;
 const importedSkill = imported.tools.find((tool) => tool.id === 'skill-weekly-digest');
 const importedPlugin = imported.managedPlugins.find((plugin) => plugin.id === 'plugin-demo-toolkit');
 console.log(
@@ -167,23 +211,38 @@ console.log(
   importedSkill?.name,
   importedPlugin?.title,
 );
-const noSkillAgent = { ...imported.agents.find((agent) => agent.id === 'agent-content'), tools: [] };
-const withSkillAgent = { ...noSkillAgent, tools: [importedSkill.id] };
+const withoutToolbox = { ...imported.agents.find((agent) => agent.id === agentId), tools: [], plugins: [] };
+const withToolbox = { ...withoutToolbox, tools: [importedSkill.id], plugins: [importedPlugin.id] };
 console.log(
   'capability allow-list',
-  buildCapabilityPromptSection(imported, withSkillAgent).includes('只输出可核对的结论与行动项'),
-  buildCapabilityPromptSection(imported, noSkillAgent).includes('只输出可核对的结论与行动项') === false,
-  buildCapabilityPromptSection(imported, withSkillAgent).includes('演示工具箱'),
+  buildCapabilityPromptSection(imported, withToolbox).includes('只输出可核对的结论与行动项'),
+  buildCapabilityPromptSection(imported, withoutToolbox).includes('只输出可核对的结论与行动项') === false,
+  buildCapabilityPromptSection(imported, withToolbox).includes('演示工具箱'),
 );
-await fetch(`${base}/api/managed-plugins/${importedPlugin.id}`, {
-  method: 'PUT',
-  headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ enabled: false }),
-});
-const afterPluginOff = await (await fetch(`${base}/api/state`)).json();
+await json('PUT', `/api/managed-plugins/${importedPlugin.id}`, { enabled: false });
+const afterPluginOff = (await json('GET', '/api/state')).payload;
 console.log(
   'capability plugin off',
-  buildCapabilityPromptSection(afterPluginOff, withSkillAgent).includes('演示工具箱') === false,
+  buildCapabilityPromptSection(afterPluginOff, withToolbox).includes('演示工具箱') === false,
+);
+
+const spaceResponse = await json('POST', '/api/artifact-spaces', { name: '官网改版', description: '官网改版项目的交付产物' });
+const spaceId = spaceResponse.payload.id;
+const uploaded = await json('POST', `/api/artifact-spaces/${spaceId}/artifacts`, {
+  fileName: 'delivery.md',
+  data: Buffer.from('# 交付说明\n\n验收完成。').toString('base64'),
+});
+const artifactState = (await json('GET', '/api/state')).payload;
+const artifact = artifactState.artifactSpaces.find((space) => space.id === spaceId)?.artifacts[0];
+const contentResponse = await fetch(`${base}/api/artifacts/${artifact.id}/content`);
+console.log(
+  'artifact space',
+  spaceResponse.status,
+  uploaded.status,
+  artifact.type,
+  artifact.name,
+  contentResponse.status,
+  (await contentResponse.text()).includes('验收完成'),
 );
 
 await new Promise((resolve) => server.close(resolve));

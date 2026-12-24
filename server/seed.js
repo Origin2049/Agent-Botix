@@ -753,4 +753,35 @@ export function createSeed(now = new Date()) {
   };
 }
 
+/**
+ * Fresh workspace used outside demo/QA contexts. It intentionally contains no
+ * sample bots, tasks, documents, chats, logs or usage figures.
+ */
+export function createProductionState(now = new Date()) {
+  return {
+    version: 1,
+    seededAt: null,
+    settings: {
+      workspaceName: '我的工作区',
+      workspaceTagline: '把想法交给一支 AI 小队。',
+      ownerName: '管理员',
+      provider: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      demoMode: false,
+      apiKey: '',
+    },
+    agents: [createAssistantAgent(now)],
+    tasks: [],
+    tools: structuredClone(tools).map((tool) => ({ ...tool, calls: 0 })),
+    documents: [],
+    sessions: [],
+    logs: [],
+    metrics: { daily: [] },
+    workgroups: [],
+    managedPlugins: [],
+    artifactSpaces: [],
+  };
+}
+
 export { localDateKey, shiftDate };

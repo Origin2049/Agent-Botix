@@ -49,9 +49,10 @@ export function getAllowedSkillsForAgent(db, agent) {
   return (db.tools || []).filter((tool) => selected.has(tool.id) && tool.enabled === true);
 }
 
-export function getAllowedPlugins(db) {
+export function getAllowedPlugins(db, agent) {
   ensureCapabilityState(db);
-  return db.managedPlugins.filter((plugin) => plugin.enabled === true);
+  const selected = new Set(Array.isArray(agent?.plugins) ? agent.plugins : []);
+  return db.managedPlugins.filter((plugin) => plugin.enabled === true && selected.has(plugin.id));
 }
 
 function oneLine(value, maxLength = 600) {
@@ -664,7 +665,7 @@ export async function importSkillsAndPluginsFromGitHub(db, { url: rawUrl, ref: e
  */
 export function buildCapabilityPromptSection(db, agent) {
   const allowedSkills = getAllowedSkillsForAgent(db, agent);
-  const allowedPlugins = getAllowedPlugins(db);
+  const allowedPlugins = getAllowedPlugins(db, agent);
   let text =
     '\n\n## 工作区已授权能力（调用白名单）\n' +
     '只有下面列出的 Skill 与插件属于本工作区允许调用的范围。未列出、已停用或未授权给本 Bot 的项目都不可调用；不要假装调用它们。';

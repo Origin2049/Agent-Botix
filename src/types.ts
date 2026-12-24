@@ -19,6 +19,8 @@ export interface Agent {
   status: AgentStatus;
   kind?: 'assistant';
   tools: string[];
+  plugins: string[];
+  knowledgeIds: string[];
   temperature: number;
   createdAt: string;
   stats: AgentStats;
@@ -170,6 +172,31 @@ export interface WorkGroup {
   reports: WorkgroupReport[];
 }
 
+export type ArtifactType = 'document' | 'code' | 'image' | 'video';
+
+export interface ArtifactItem {
+  id: string;
+  spaceId: string;
+  type: ArtifactType;
+  name: string;
+  fileName: string;
+  mime: string;
+  size: number;
+  diskName?: string;
+  description?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ArtifactSpace {
+  id: string;
+  name: string;
+  description: string;
+  createdAt: string;
+  updatedAt: string;
+  artifacts: ArtifactItem[];
+}
+
 export type LogLevel = 'info' | 'success' | 'warn' | 'error';
 
 export interface LogEntry {
@@ -208,6 +235,7 @@ export interface AppState {
   documents: KBDocument[];
   sessions: ChatSession[];
   workgroups: WorkGroup[];
+  artifactSpaces: ArtifactSpace[];
   logs: LogEntry[];
   metrics: { daily: DailyMetric[] };
   seededAt: string | null;

@@ -26,6 +26,7 @@ const PAGE_LABELS: Array<[string, string]> = [
   ['/tools', 'Skill 管理'],
   ['/plugins', '插件管理'],
   ['/knowledge', '知识库'],
+  ['/artifacts', '产物空间'],
   ['/logs', '运行日志'],
   ['/settings', '设置'],
 ];
