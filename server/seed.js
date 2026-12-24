@@ -775,6 +775,7 @@ export function createProductionState(now = new Date()) {
     tasks: [],
     tools: structuredClone(tools).map((tool) => ({ ...tool, calls: 0 })),
     documents: [],
+    knowledgeFolder: null,
     sessions: [],
     logs: [],
     metrics: { daily: [] },

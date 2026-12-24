@@ -104,6 +104,10 @@ export function publicState() {
   if (ensureArtifactState(current)) saveDb();
   if (ensureAgentConfigFields(current)) saveDb();
   if (ensureModelConfigState(current)) saveDb();
+  if (!Object.prototype.hasOwnProperty.call(current, 'knowledgeFolder')) {
+    current.knowledgeFolder = null;
+    saveDb();
+  }
   const { apiKey = '', modelConfigs = [], ...settings } = current.settings || {};
   return {
     settings: {
@@ -117,6 +121,7 @@ export function publicState() {
     tools: current.tools,
     managedPlugins: current.managedPlugins || [],
     documents: current.documents,
+    knowledgeFolder: current.knowledgeFolder || null,
     sessions: current.sessions,
     logs: current.logs,
     workgroups: current.workgroups || [],

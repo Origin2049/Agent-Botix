@@ -89,11 +89,24 @@ export interface KBDocument {
   title: string;
   category: string;
   content: string;
-  source: 'manual' | 'import';
+  source: 'manual' | 'import' | 'folder';
   importFormat?: string;
+  folderRelativePath?: string;
+  folderFileSize?: number;
+  folderFileModifiedAt?: number;
   enabled: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface KnowledgeFolderSource {
+  path: string;
+  lastSyncedAt: string;
+  fingerprint?: string;
+  fileCount: number;
+  totalChars: number;
+  failures: string[];
+  lastError: string | null;
 }
 
 export interface ChatMessage {
@@ -260,6 +273,7 @@ export interface AppState {
   tools: ToolItem[];
   managedPlugins: ManagedPlugin[];
   documents: KBDocument[];
+  knowledgeFolder?: KnowledgeFolderSource | null;
   sessions: ChatSession[];
   workgroups: WorkGroup[];
   artifactSpaces: ArtifactSpace[];
@@ -279,6 +293,19 @@ export interface ImportDocumentResponse extends StateResponse {
     pages?: number;
     sheets?: number;
   };
+}
+
+export interface KnowledgeFolderSyncSummary {
+  added: number;
+  updated: number;
+  removed: number;
+  fileCount: number;
+  skipped: number;
+  replaced?: number;
+}
+
+export interface KnowledgeFolderSyncResponse extends StateResponse {
+  knowledgeFolderSync: KnowledgeFolderSyncSummary;
 }
 
 export interface CapabilityImportSummary {

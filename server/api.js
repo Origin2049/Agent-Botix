@@ -30,6 +30,12 @@ import {
   importTitleFromName,
 } from './document-import.js';
 import {
+  KnowledgeFolderError,
+  disconnectKnowledgeFolder,
+  syncKnowledgeFolder,
+  syncKnowledgeFolderIfNeeded,
+} from './knowledge-folder.js';
+import {
   CapabilityImportError,
   importSkillsAndPluginsFromGitHub,
   importSkillsAndPluginsFromZip,
@@ -164,7 +170,24 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, time: nowIso(), storage: getStorageInfo().dbPath });
 });
 
-app.get('/api/state', (_req, res) => {
+app.get('/api/state', async (_req, res) => {
+  const db = getDb();
+  try {
+    const synced = await syncKnowledgeFolderIfNeeded(db);
+    if (synced.changed) {
+      addLog(
+        'info',
+        '知识库文件夹',
+        `已自动同步文件夹知识库：新增 ${synced.added} 篇、更新 ${synced.updated} 篇、移除 ${synced.removed} 篇。`,
+        { duration: 0.2 },
+      );
+      saveDb();
+    } else if (synced.error || synced.recovered) {
+      saveDb();
+    }
+  } catch (error) {
+    console.error('[knowledge folder auto sync error]', error);
+  }
   res.json(publicState());
 });
 
@@ -712,6 +735,13 @@ app.get('/api/artifacts/:id/content', (req, res) => {
 
 app.post('/api/documents', (req, res) => {
   const db = getDb();
+  if (db.knowledgeFolder?.path) {
+    return fail(
+      res,
+      409,
+      '知识库当前由文件夹同步管理。请修改文件夹里的源文件，或在知识库页面同步该文件夹。',
+    );
+  }
   const body = req.body || {};
   const title = cleanText(body.title, 100);
   if (!title) return fail(res, 400, '请填写文档标题。');
@@ -734,13 +764,20 @@ app.post('/api/documents', (req, res) => {
 
 app.post('/api/documents/import', async (req, res) => {
   try {
+    const db = getDb();
+    if (db.knowledgeFolder?.path) {
+      return fail(
+        res,
+        409,
+        '知识库当前由文件夹同步管理。请把要导入的文件放进已连接的文件夹，系统会自动读取。',
+      );
+    }
     const body = req.body || {};
     const fileName = cleanText(body.name, 260);
     if (!fileName) return fail(res, 400, '缺少文件名，请重新选择文件。');
     const buffer = decodeImportData(body.data);
     const extracted = await extractDocument(fileName, buffer);
     const title = cleanText(importTitleFromName(fileName), 100) || '导入的文档';
-    const db = getDb();
     const now = nowIso();
     const document = {
       id: newId('doc'),
@@ -789,6 +826,16 @@ app.put('/api/documents/:id', (req, res) => {
   const document = db.documents.find((item) => item.id === req.params.id);
   if (!document) return fail(res, 404, '没有找到这份文档。');
   const body = req.body || {};
+  if (db.knowledgeFolder?.path) {
+    const keys = Object.keys(body).filter((key) => body[key] !== undefined);
+    if (keys.length === 0 || keys.some((key) => key !== 'enabled')) {
+      return fail(
+        res,
+        409,
+        '这份文档由知识库文件夹自动同步，内容不能在这里修改。请修改源文件后重新同步；仍可单独启用或停用它。',
+      );
+    }
+  }
   if (body.title !== undefined) {
     const title = cleanText(body.title, 100);
     if (!title) return fail(res, 400, '文档标题不能为空。');
@@ -807,8 +854,102 @@ app.delete('/api/documents/:id', (req, res) => {
   const db = getDb();
   const document = db.documents.find((item) => item.id === req.params.id);
   if (!document) return fail(res, 404, '没有找到这份文档。');
+  if (db.knowledgeFolder?.path) {
+    return fail(
+      res,
+      409,
+      '这份文档来自已连接的知识库文件夹，不能单独删除。请从文件夹中移除源文件后同步。',
+    );
+  }
   db.documents = db.documents.filter((item) => item.id !== document.id);
   addLog('warn', '删除文档', `已从知识库移除《${document.title}》。`, { duration: 0.2 });
+  saveDb();
+  replyState(res);
+});
+
+// ───────────────────────────── Folder knowledge source ─────────────────────────────
+
+function failKnowledgeFolder(res, error) {
+  if (error instanceof KnowledgeFolderError) return fail(res, error.status, error.message);
+  if (error instanceof DocumentImportError) return fail(res, error.status, error.message);
+  console.error('[knowledge folder error]', error);
+  return fail(res, 500, '同步知识库文件夹失败，请检查路径和文件后重试。');
+}
+
+app.post('/api/knowledge-folder', async (req, res) => {
+  const db = getDb();
+  const requestedPath = req.body?.path;
+  if (typeof requestedPath !== 'string' || !requestedPath.trim()) {
+    return fail(res, 400, '请填写知识库文件夹的路径。');
+  }
+  try {
+    const previousCount = (db.documents || []).length;
+    const result = await syncKnowledgeFolder(db, requestedPath, { force: true });
+    const skipped = result.failures.length;
+    addLog(
+      'info',
+      '知识库文件夹',
+      `已连接知识库文件夹「${result.folder.path}」，同步 ${result.fileCount} 篇文档${skipped ? `，跳过 ${skipped} 个文件` : ''}；当前知识库全部从该文件夹读取。`,
+      { duration: 1.2 },
+    );
+    saveDb();
+    replyState(res, {
+      knowledgeFolderSync: {
+        added: result.added,
+        updated: result.updated,
+        removed: result.removed,
+        fileCount: result.fileCount,
+        skipped,
+        replaced: previousCount,
+      },
+    });
+  } catch (error) {
+    failKnowledgeFolder(res, error);
+  }
+});
+
+app.post('/api/knowledge-folder/sync', async (req, res) => {
+  const db = getDb();
+  if (!db.knowledgeFolder?.path) return fail(res, 400, '还没有连接知识库文件夹。');
+  try {
+    const result = await syncKnowledgeFolder(db, db.knowledgeFolder.path, { force: true });
+    if (result.changed) {
+      addLog(
+        'info',
+        '知识库文件夹',
+        `已同步知识库文件夹：新增 ${result.added} 篇、更新 ${result.updated} 篇、移除 ${result.removed} 篇。`,
+        { duration: 0.8 },
+      );
+    }
+    saveDb();
+    replyState(res, {
+      knowledgeFolderSync: {
+        added: result.added,
+        updated: result.updated,
+        removed: result.removed,
+        fileCount: result.fileCount,
+        skipped: result.failures.length,
+      },
+    });
+  } catch (error) {
+    if (db.knowledgeFolder) {
+      db.knowledgeFolder.lastError = error.message || '同步失败';
+      saveDb();
+    }
+    failKnowledgeFolder(res, error);
+  }
+});
+
+app.delete('/api/knowledge-folder', (req, res) => {
+  const db = getDb();
+  if (!db.knowledgeFolder) return fail(res, 404, '还没有连接知识库文件夹。');
+  const previous = disconnectKnowledgeFolder(db);
+  addLog(
+    'warn',
+    '知识库文件夹',
+    `已断开知识库文件夹「${previous.path}」。已同步的 ${db.documents.length} 篇文档保留为当前知识库快照。`,
+    { duration: 0.2 },
+  );
   saveDb();
   replyState(res);
 });
@@ -974,6 +1115,22 @@ app.post('/api/chat', async (req, res) => {
   if (!content) return fail(res, 400, '请输入要发送的内容。');
   if (agent.status === 'paused') {
     return fail(res, 400, `「${agent.name}」当前已暂停，请先在智能体页面恢复在线。`);
+  }
+  try {
+    const synced = await syncKnowledgeFolderIfNeeded(db);
+    if (synced.changed) {
+      addLog(
+        'info',
+        '知识库文件夹',
+        `发送消息前已自动同步文件夹知识库：新增 ${synced.added} 篇、更新 ${synced.updated} 篇、移除 ${synced.removed} 篇。`,
+        { agentId: agent.id, duration: 0.2 },
+      );
+      saveDb();
+    } else if (synced.error || synced.recovered) {
+      saveDb();
+    }
+  } catch (error) {
+    console.error('[knowledge folder pre-chat sync error]', error);
   }
 
   const now = nowIso();

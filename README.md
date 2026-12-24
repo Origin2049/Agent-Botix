@@ -19,7 +19,7 @@
 - **任务中心**：待处理 / 进行中 / 已完成看板，支持拖拽换列、优先级、截止日期、标签、执行进度与智能体分配。
 - **Skill 管理**：按分类管理 Skill 启用状态，并可查看哪些 Bot 已授权使用；支持上传 ZIP 或粘贴 GitHub 项目链接，自动识别并导入 `SKILL.md`。
 - **插件管理**：支持从 ZIP / GitHub 项目导入工作区插件，启用或移除插件；同时只读展示 DSH 当前插件列表与状态。Bot 只会看到已登记并启用的插件能力。
-- **知识库**：新建 / 编辑 / 删除 / 启用知识文档，支持直接导入 Markdown（`.md` / `.markdown`）、纯文本（`.txt`）、Word（`.docx`）、PDF 和 Excel（`.xlsx` / `.xls`）。
+- **知识库**：新建 / 编辑 / 删除 / 启用知识文档，支持直接导入 Markdown（`.md` / `.markdown`）、纯文本（`.txt`）、Word（`.docx`）、PDF 和 Excel（`.xlsx` / `.xls`）；也可以直接设置本机文件夹路径，让知识库全部从该文件夹读取并自动同步。
 - **运行日志**：按级别与关键词筛选、分页、刷新和导出 JSON。
 - **产物空间**：替代原左侧「团队切换」入口。按项目创建产物空间，集中存放并在线预览项目的文档、代码、图片与视频，可筛选、搜索、上传、下载、移除。团队协作的项目空间和成员作品完全自动归档，手动上传的文件也可与自动归档作品共存。
 - **设置**：工作区信息、多个按类型管理的文本 / 图片 / 视频模型配置（新增 / 编辑 / 设为默认 / 测试 / 删除）、演示模式、数据导出、清空工作区数据。
@@ -34,6 +34,8 @@
 | ![从作品进入项目并打开预览](docs/screenshots/battle-artifact-preview.png) | ![团队创建](docs/screenshots/agents.png) |
 | **任务中心** | **知识库** |
 | ![任务中心](docs/screenshots/tasks.png) | ![知识库](docs/screenshots/knowledge.png) |
+| **知识库 · 连接本机文件夹** | **文件夹文档 · 只读同步** |
+| ![知识库 · 连接本机文件夹](docs/screenshots/knowledge-folder.png) | ![文件夹文档 · 只读同步](docs/screenshots/knowledge-folder-readonly.png) |
 | **团队创建（含总经理）** | **协作组 · 待你批准** |
 | ![团队创建（含总经理）](docs/screenshots/agents.png) | ![协作组 · 待你批准](docs/screenshots/collaboration.png) |
 | **导入 Skill 与插件** | **插件管理 · 已导入工作区插件** |
@@ -231,6 +233,17 @@ pnpm dev
 
 单个文件上限为 20MB；提取后的正文超过 20 万字时会截断并给出提示。旧版二进制 `.doc` 不支持，请在 Word 中另存为 `.docx` 后导入。Word 中未嵌入文字层的图片、PDF 扫描页，以及 Excel 的样式、图表、宏不会进入知识库正文。
 
+## 知识库文件夹来源
+
+在「知识库」页顶部的「知识库文件夹」面板填写本机文件夹路径并点击「连接并同步」，之后知识库的全部内容都来自这个文件夹：
+
+- **路径**：支持绝对路径、带引号的路径、`%ENV%` 环境变量与 `~`；服务端进程需要有读取该目录的权限。连接按钮会先提示当前知识库将被文件夹内容替换。
+- **自动同步**：连接时立即全量读取；后续在刷新工作台状态（`GET /api/state`）、进入知识库页面、发送对话前以及点击「同步文件夹」时，会重新扫描文件夹并按需更新文档。新增的文件会加入，修改的文件保留原文档 id 并更新内容，删除的文件会从知识库移除。已启用 / 停用的选择也会保留。
+- **递归读取**：递归读取子文件夹，支持 `.md` / `.markdown` / `.txt` / `.docx` / `.pdf` / `.xlsx` / `.xls` / `.xlsm`。最多 500 个可读文件、目录层级最多 8 层、单文件 20MB；隐藏目录、符号链接、`node_modules`、`.git` 等会跳过；单个文件解析失败会跳过并记录在文件夹状态中，不影响其余文件。
+- **唯一来源**：连接文件夹后，界面会隐藏新建 / 导入入口，并阻止手动创建、导入、修改正文和删除文档；只允许在文档卡片上切换是否启用。需要改内容时修改原文件后再同步。断开文件夹后，已同步的文档会保留为快照，并恢复手动编辑。
+- **状态字段**：`/api/state` 新增 `knowledgeFolder`（`path`、`lastSyncedAt`、`fileCount`、`totalChars`、`failures`、`lastError` 等）；`KBDocument.source` 新增 `'folder'`，并带 `folderRelativePath`、`folderFileSize`、`folderFileModifiedAt` 用于增量识别和保留 id。工作区数据文件中保留提取出的文本用于本地检索，原始文件夹不会被修改。
+- **API**：`POST /api/knowledge-folder`（`{ path }` 连接并替换）、`POST /api/knowledge-folder/sync`（立即同步）、`DELETE /api/knowledge-folder`（断开并保留当前快照）。
+
 ## 生产数据与演示模式
 
 - **生产初始状态**：新工作区、清空后的工作区和本次升级后的 DSH 工作区都不再写入示例数据——只有总经理「小序」，没有任务、知识文档、会话、日志、协作组或历史统计。默认 Skill 目录保留供工具箱选择，但调用次数清零。
@@ -257,7 +270,7 @@ pnpm dev
 | `pnpm dev` | 启动后端与 Vite 开发服务 |
 | `pnpm build` | 类型检查，构建独立版到 `dist/`，并生成 DSH Client bundle `dsh/client.js` |
 | `pnpm build:dsh` | 只重建 DSH Client bundle |
-| `pnpm test:dsh` | 用临时数据目录验证 DSH Host 的 HTTP 路由、SSE 对话、总经理对话建 Bot、多类型模型配置与按类型默认、专属模型、10 轮协作审批门禁、能力导入、调用白名单、Bot 硬性配置与产物空间 |
+| `pnpm test:dsh` | 用临时数据目录验证 DSH Host 的 HTTP 路由、SSE 对话、总经理对话建 Bot、多类型模型配置与按类型默认、专属模型、10 轮协作审批门禁、能力导入、调用白名单、Bot 硬性配置、产物空间与知识库文件夹自动同步 |
 | `pnpm start` | 运行已构建版本（http://127.0.0.1:8787） |
 | `pnpm check` | 仅运行 TypeScript 类型检查 |
 | `pnpm preview` | 预览 Vite 构建产物 |
@@ -269,6 +282,7 @@ pnpm dev
 ├─ server/                  # Express 服务端（ESM）
 │  ├─ api.js                # 可复用的 API 路由、SSE 对话（独立版与 DSH Host 共用）
 │  ├─ document-import.js    # Word / PDF / Excel / 文本解析与导入校验
+│  ├─ knowledge-folder.js   # 本机知识库文件夹扫描、递归读取、增量同步与文档替换
 │  ├─ index.js              # 独立 Web 应用的静态资源与监听入口
 │  ├─ store.js              # JSON 数据存储、日志与每日指标
 │  ├─ workgroups.js         # 总经理、选人分工、10 轮协作与审批门禁

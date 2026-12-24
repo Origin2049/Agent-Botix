@@ -14,12 +14,16 @@ import {
   Compass,
   FilePlus2,
   FileText,
+  FolderOpen,
   LoaderCircle,
   Megaphone,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
+  Clock3,
   Trash2,
+  Unlink,
   Upload,
   X,
 } from 'lucide-react';
@@ -123,11 +127,24 @@ export function KnowledgePage() {
   const [deleting, setDeleting] = useState(false);
   const [importing, setImporting] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [folderEditing, setFolderEditing] = useState(false);
+  const [folderPath, setFolderPath] = useState('');
+  const [folderBusy, setFolderBusy] = useState(false);
+  const [folderError, setFolderError] = useState('');
+  const [pendingFolderPath, setPendingFolderPath] = useState<string | null>(null);
+  const [disconnectFolderOpen, setDisconnectFolderOpen] = useState(false);
 
   if (!state) return null;
   const { documents } = state;
+  const knowledgeFolder = state.knowledgeFolder || null;
+  const folderConnected = Boolean(knowledgeFolder?.path);
+  const documentReadOnly = folderConnected && Boolean(editingDocument);
 
   const openNew = () => {
+    if (folderConnected) {
+      toast('知识库当前由文件夹同步管理；请修改源文件后同步文件夹。', 'info');
+      return;
+    }
     setEditingDocument(null);
     setForm(blankDocumentForm(category));
     setFormError('');
@@ -157,6 +174,10 @@ export function KnowledgePage() {
     setSearchParams(next, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, documents]);
+
+  useEffect(() => {
+    if (state?.knowledgeFolder?.path) setFolderPath(state.knowledgeFolder.path);
+  }, [state?.knowledgeFolder?.path]);
 
   const closeDrawer = () => {
     if (saving) return;
@@ -197,6 +218,10 @@ export function KnowledgePage() {
   const saveDocument = async (event: FormEvent) => {
     event.preventDefault();
     if (!form || saving) return;
+    if (documentReadOnly) {
+      setFormError('这份文档来自已连接的知识库文件夹，请修改源文件并同步。');
+      return;
+    }
     const title = form.title.trim();
     if (!title) {
       setFormError('请填写文档标题。');
@@ -299,6 +324,93 @@ export function KnowledgePage() {
     }
   };
 
+  const connectFolder = async (rawPath: string) => {
+    const pathValue = rawPath.trim();
+    if (!pathValue || folderBusy) return;
+    setFolderBusy(true);
+    setFolderError('');
+    try {
+      const response = await api.connectKnowledgeFolder(pathValue);
+      applyState(response);
+      const summary = response.knowledgeFolderSync;
+      setFolderEditing(false);
+      setPendingFolderPath(null);
+      setFolderPath(response.knowledgeFolder?.path || pathValue);
+      toast(
+        `已连接知识库文件夹，同步 ${summary.fileCount} 篇文档${summary.skipped ? `（跳过 ${summary.skipped} 个文件）` : ''}；之后知识库只从该文件夹读取`,
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '连接文件夹失败，请检查路径后重试。';
+      setFolderError(message);
+      setPendingFolderPath(null);
+      setFolderEditing(true);
+      toast(message, 'error');
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
+  const handleFolderSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const pathValue = folderPath.trim();
+    if (!pathValue) {
+      setFolderError('请填写知识库文件夹的路径。');
+      return;
+    }
+    if (documents.length > 0) {
+      setPendingFolderPath(pathValue);
+      return;
+    }
+    void connectFolder(pathValue);
+  };
+
+  const syncFolder = async () => {
+    if (!knowledgeFolder?.path || folderBusy) return;
+    setFolderBusy(true);
+    setFolderError('');
+    try {
+      const response = await api.syncKnowledgeFolder();
+      applyState(response);
+      const summary = response.knowledgeFolderSync;
+      const changed = summary.added + summary.updated + summary.removed;
+      toast(
+        changed
+          ? `已同步文件夹：新增 ${summary.added} 篇、更新 ${summary.updated} 篇、移除 ${summary.removed} 篇`
+          : `文件夹没有变化，${summary.fileCount} 篇文档已是最新${summary.skipped ? `（跳过 ${summary.skipped} 个文件）` : ''}`,
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '同步文件夹失败，请稍后重试。';
+      setFolderError(message);
+      toast(message, 'error');
+      try {
+        applyState(await api.getState());
+      } catch {
+        // Keep the existing state if the error response is already unavailable.
+      }
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
+  const disconnectFolder = async () => {
+    if (folderBusy) return;
+    setFolderBusy(true);
+    setFolderError('');
+    try {
+      const response = await api.disconnectKnowledgeFolder();
+      applyState(response);
+      setDisconnectFolderOpen(false);
+      setFolderEditing(false);
+      toast(`已断开知识库文件夹，保留了 ${documents.length} 篇已同步文档作为当前快照`, 'info');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '断开文件夹失败，请稍后重试。';
+      setFolderError(message);
+      toast(message, 'error');
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
   const clearFilters = () => {
     setQuery('');
     setCategory('all');
@@ -309,31 +421,178 @@ export function KnowledgePage() {
       <PageHeader
         eyebrow="KNOWLEDGE BASE"
         title="知识库"
-        subtitle="把团队共享的事实、规范与经验沉淀下来，支持直接导入 Markdown、Word、PDF 与 Excel 文档。"
+        subtitle="把团队共享的事实、规范与经验沉淀下来。可以直接导入文档，也可以连接本机知识库文件夹，让知识内容全部从同一个文件夹自动读取。"
       >
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept={IMPORT_ACCEPT}
-          className="visually-hidden"
-          onChange={(event) => void handleImportFile(event)}
-          aria-label="导入知识文档（Markdown、纯文本、Word、PDF、Excel）"
-        />
-        <button
-          type="button"
-          className="btn btn-secondary"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={importing}
-          title="支持 Markdown、纯文本、Word（.docx）、PDF、Excel（.xlsx / .xls）"
-        >
-          {importing ? <LoaderCircle size={16} className="spin" /> : <Upload size={16} />}
-          {importing ? '正在导入…' : '导入文档'}
-        </button>
-        <button type="button" className="btn btn-primary" onClick={openNew}>
-          <FilePlus2 size={16} />
-          新建文档
-        </button>
+        {folderConnected ? (
+          <span className="kb-folder-connected-pill">
+            <FolderOpen size={15} />
+            文件夹知识源
+            <i>已连接</i>
+          </span>
+        ) : (
+          <>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={IMPORT_ACCEPT}
+              className="visually-hidden"
+              onChange={(event) => void handleImportFile(event)}
+              aria-label="导入知识文档（Markdown、纯文本、Word、PDF、Excel）"
+            />
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={importing}
+              title="支持 Markdown、纯文本、Word（.docx）、PDF、Excel（.xlsx / .xls）"
+            >
+              {importing ? <LoaderCircle size={16} className="spin" /> : <Upload size={16} />}
+              {importing ? '正在导入…' : '导入文档'}
+            </button>
+            <button type="button" className="btn btn-primary" onClick={openNew}>
+              <FilePlus2 size={16} />
+              新建文档
+            </button>
+          </>
+        )}
       </PageHeader>
+
+      <section className={cn('kb-folder-panel', folderConnected && 'is-connected')}>
+        <div className="kb-folder-head">
+          <span className="kb-folder-icon">
+            <FolderOpen size={22} />
+          </span>
+          <div className="kb-folder-copy">
+            <span className="kb-kicker">LOCAL KNOWLEDGE SOURCE</span>
+            <h2>{folderConnected ? '知识库文件夹已连接' : '把本机文件夹设为知识库来源'}</h2>
+            {folderConnected ? (
+              <>
+                <code className="kb-folder-path">{knowledgeFolder?.path}</code>
+                <div className="kb-folder-meta">
+                  <span>
+                    <Check size={13} />
+                    已同步 {knowledgeFolder?.fileCount || 0} 篇 · {formatNumber(knowledgeFolder?.totalChars || 0)} 字
+                  </span>
+                  <span>
+                    <Clock3 size={13} />
+                    上次同步 {knowledgeFolder?.lastSyncedAt ? relativeTime(knowledgeFolder.lastSyncedAt) : '尚未同步'}
+                  </span>
+                  {(knowledgeFolder?.failures?.length || 0) > 0 && (
+                    <span
+                      className="is-warning"
+                      title={(knowledgeFolder?.failures || []).join('\n')}
+                    >
+                      跳过 {knowledgeFolder?.failures?.length} 个文件
+                    </span>
+                  )}
+                </div>
+              </>
+            ) : (
+              <p>
+                设置一个文件夹路径后，里面的 Markdown、TXT、Word、PDF 和 Excel 会成为知识库的全部内容。
+                后续新增、修改或删除文件，会自动反映到知识库。
+              </p>
+            )}
+          </div>
+          <div className="kb-folder-actions">
+            {folderConnected ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void syncFolder()}
+                  disabled={folderBusy}
+                >
+                  {folderBusy ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />}
+                  {folderBusy ? '正在同步…' : '同步文件夹'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    setFolderPath(knowledgeFolder?.path || '');
+                    setFolderError('');
+                    setFolderEditing((current) => !current);
+                  }}
+                  disabled={folderBusy}
+                >
+                  <FolderOpen size={15} />
+                  更改路径
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-text-danger"
+                  onClick={() => setDisconnectFolderOpen(true)}
+                  disabled={folderBusy}
+                >
+                  <Unlink size={15} />
+                  断开
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setFolderError('');
+                  setFolderEditing(true);
+                }}
+              >
+                <FolderOpen size={15} />
+                连接本地文件夹
+              </button>
+            )}
+          </div>
+        </div>
+
+        {folderEditing && (
+          <form className="kb-folder-form" onSubmit={handleFolderSubmit}>
+            <label className="field">
+              <span className="field-label">
+                文件夹路径
+                <small>支持子文件夹 · 最多 500 篇 · 单文件 20MB</small>
+              </span>
+              <div className="kb-folder-input-row">
+                <input
+                  value={folderPath}
+                  onChange={(event) => {
+                    setFolderPath(event.target.value);
+                    if (folderError) setFolderError('');
+                  }}
+                  placeholder="例如：D:/知识库/短剧项目"
+                  spellCheck={false}
+                  autoFocus={!folderConnected}
+                  aria-label="知识库文件夹路径"
+                />
+                <button type="submit" className="btn btn-primary" disabled={folderBusy || !folderPath.trim()}>
+                  {folderBusy ? <LoaderCircle size={15} className="spin" /> : <Check size={15} />}
+                  {folderBusy ? '正在同步…' : folderConnected ? '连接并替换' : '连接并同步'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    setFolderEditing(false);
+                    setFolderError('');
+                    setFolderPath(knowledgeFolder?.path || '');
+                  }}
+                  disabled={folderBusy}
+                >
+                  取消
+                </button>
+              </div>
+            </label>
+            <p className="field-help">
+              支持 .md / .markdown、.txt、.docx、.pdf、.xlsx / .xls / .xlsm；忽略隐藏文件夹、node_modules 和超过 20MB 的文件。
+              连接后用该文件夹的文档替换当前知识库，源文件不会被修改。
+            </p>
+          </form>
+        )}
+
+        {(folderError || knowledgeFolder?.lastError) && (
+          <div className="kb-folder-error">{folderError || knowledgeFolder?.lastError}</div>
+        )}
+      </section>
 
       <section className="kb-summary-banner">
         <div className="kb-summary-copy">
@@ -418,23 +677,42 @@ export function KnowledgePage() {
       {visibleDocuments.length === 0 ? (
         <div className="card">
           {documents.length === 0 ? (
-            <EmptyState
-              icon={BookOpen}
-              title="知识库还是空的"
-              description="创建第一份知识文档，或直接导入 Markdown、Word（.docx）、PDF、Excel（.xlsx / .xls）与纯文本文件。"
-              action={
-                <div className="empty-dual-actions">
-                  <button type="button" className="btn btn-primary" onClick={openNew}>
-                    <Plus size={16} />
-                    新建文档
+            folderConnected ? (
+              <EmptyState
+                icon={FolderOpen}
+                title="文件夹里还没有可读的知识文档"
+                description="把 Markdown、TXT、Word（.docx）、PDF 或 Excel 文件放进已连接的文件夹，再点「同步文件夹」；子文件夹也会被读取。"
+                action={
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => void syncFolder()}
+                    disabled={folderBusy}
+                  >
+                    <RefreshCw size={16} />
+                    同步文件夹
                   </button>
-                  <button type="button" className="btn btn-secondary" onClick={() => fileInputRef.current?.click()}>
-                    <Upload size={16} />
-                    导入文件
-                  </button>
-                </div>
-              }
-            />
+                }
+              />
+            ) : (
+              <EmptyState
+                icon={BookOpen}
+                title="知识库还是空的"
+                description="创建第一份知识文档，或直接导入 Markdown、Word（.docx）、PDF、Excel（.xlsx / .xls）与纯文本文件；也可以在上方连接本机知识库文件夹。"
+                action={
+                  <div className="empty-dual-actions">
+                    <button type="button" className="btn btn-primary" onClick={openNew}>
+                      <Plus size={16} />
+                      新建文档
+                    </button>
+                    <button type="button" className="btn btn-secondary" onClick={() => fileInputRef.current?.click()}>
+                      <Upload size={16} />
+                      导入文件
+                    </button>
+                  </div>
+                }
+              />
+            )
           ) : (
             <EmptyState
               icon={Search}
@@ -491,11 +769,20 @@ export function KnowledgePage() {
                     <FileText size={13} />
                     {formatNumber(document.content.length)} 字
                   </span>
-                  <span className="doc-source">
+                  <span
+                    className="doc-source"
+                    title={
+                      document.source === 'folder'
+                        ? document.folderRelativePath || '来自已连接的知识库文件夹'
+                        : undefined
+                    }
+                  >
                     {document.source === 'import'
                       ? document.importFormat
                         ? `${document.importFormat} 导入`
                         : '导入文件'
+                      : document.source === 'folder'
+                        ? '文件夹同步'
                       : '手动创建'}
                   </span>
                   <span className={cn('doc-status-text', document.enabled ? 'is-on' : 'is-off')}>
@@ -506,47 +793,72 @@ export function KnowledgePage() {
               </article>
             );
           })}
-          <button type="button" className="doc-add-card" onClick={openNew}>
-            <span>
-              <Plus size={23} />
-            </span>
-            <strong>新建知识文档</strong>
-            <small>写下一条团队共用的知识</small>
-          </button>
+          {!folderConnected && (
+            <button type="button" className="doc-add-card" onClick={openNew}>
+              <span>
+                <Plus size={23} />
+              </span>
+              <strong>新建知识文档</strong>
+              <small>写下一条团队共用的知识</small>
+            </button>
+          )}
         </div>
       )}
 
       <Drawer
         open={drawerOpen}
         onClose={closeDrawer}
-        title={editingDocument ? '编辑知识文档' : '新建知识文档'}
-        subtitle={editingDocument ? '修改保存后会立即更新本地索引。' : '支持 Markdown 格式，写清事实与边界，让引用更准确。'}
+        title={
+          editingDocument
+            ? documentReadOnly
+              ? '查看知识文档'
+              : '编辑知识文档'
+            : '新建知识文档'
+        }
+        subtitle={
+          editingDocument
+            ? documentReadOnly
+              ? '这份文档由知识库文件夹自动同步，内容以源文件为准。'
+              : '修改保存后会立即更新本地索引。'
+            : '支持 Markdown 格式，写清事实与边界，让引用更准确。'
+        }
         width="lg"
         footer={
-          <div className="drawer-footer-row">
-            <div>
-              {editingDocument && (
-                <button
-                  type="button"
-                  className="btn btn-text-danger"
-                  onClick={() => setDeleteOpen(true)}
-                  disabled={saving}
-                >
-                  <Trash2 size={15} />
-                  删除文档
+          documentReadOnly ? (
+            <div className="drawer-footer-row">
+              <div />
+              <div className="drawer-footer-actions">
+                <button type="button" className="btn btn-secondary" onClick={closeDrawer}>
+                  关闭
                 </button>
-              )}
+              </div>
             </div>
-            <div className="drawer-footer-actions">
-              <button type="button" className="btn btn-secondary" onClick={closeDrawer} disabled={saving}>
-                取消
-              </button>
-              <button type="submit" form="document-form" className="btn btn-primary" disabled={saving || !form}>
-                {saving ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}
-                {saving ? '正在保存…' : editingDocument ? '保存修改' : '加入知识库'}
-              </button>
+          ) : (
+            <div className="drawer-footer-row">
+              <div>
+                {editingDocument && (
+                  <button
+                    type="button"
+                    className="btn btn-text-danger"
+                    onClick={() => setDeleteOpen(true)}
+                    disabled={saving}
+                  >
+                    <Trash2 size={15} />
+                    删除文档
+                  </button>
+                )}
+              </div>
+              <div className="drawer-footer-actions">
+                <button type="button" className="btn btn-secondary" onClick={closeDrawer} disabled={saving}>
+                  取消
+                </button>
+                <button type="submit" form="document-form" className="btn btn-primary" disabled={saving || !form}>
+                  {saving ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}
+                  {saving ? '正在保存…' : editingDocument ? '保存修改' : '加入知识库'}
+                </button>
+              </div>
             </div>
-          </div>
+          )
         }
       >
         {form && (
@@ -567,16 +879,27 @@ export function KnowledgePage() {
               <div>
                 <span className="form-preview-kicker">文档编辑</span>
                 <p>
-                  {editingDocument?.source === 'import'
-                    ? editingDocument.importFormat
-                      ? `${editingDocument.importFormat} 导入`
-                      : '来自导入文件'
-                    : '手动创建'}
+                  {editingDocument?.source === 'folder'
+                    ? `文件夹同步${editingDocument.folderRelativePath ? ` · ${editingDocument.folderRelativePath}` : ''}`
+                    : editingDocument?.source === 'import'
+                      ? editingDocument.importFormat
+                        ? `${editingDocument.importFormat} 导入`
+                        : '来自导入文件'
+                      : '手动创建'}
                   {' · '}
                   最近更新 {relativeTime(editingDocument?.updatedAt || new Date().toISOString())}
                 </p>
               </div>
             </div>
+            {documentReadOnly && editingDocument && (
+              <div className="kb-folder-readonly">
+                <FolderOpen size={16} />
+                <span>
+                  这份文档来自已连接的知识库文件夹，内容以源文件为准，此处只读。请修改文件夹里的源文件后点击「同步文件夹」；
+                  卡片右上角的开关仍可决定它是否可被对话引用。
+                </span>
+              </div>
+            )}
             <div className="form-grid-2">
               <label className="field">
                 <span className="field-label">文档标题 <i>*</i></span>
@@ -586,12 +909,17 @@ export function KnowledgePage() {
                   placeholder="例如：品牌语调与写作规范"
                   maxLength={100}
                   autoFocus
+                  disabled={documentReadOnly}
                 />
               </label>
               <label className="field">
                 <span className="field-label">分类</span>
                 <span className="select-wrap">
-                  <select value={form.category} onChange={(event) => updateForm('category', event.target.value)}>
+                  <select
+                    value={form.category}
+                    onChange={(event) => updateForm('category', event.target.value)}
+                    disabled={documentReadOnly}
+                  >
                     {categories.map((item) => (
                       <option key={item} value={item}>
                         {item}
@@ -615,20 +943,23 @@ export function KnowledgePage() {
                 onChange={(event) => updateForm('content', event.target.value)}
                 placeholder={'# 文档标题\n\n在这里写下团队共享的事实、规范或经验…'}
                 rows={17}
+                disabled={documentReadOnly}
               />
             </label>
 
-            <div className="doc-availability">
-              <div>
-                <strong>允许智能体在对话中引用</strong>
-                <p>关闭后文档会保留在知识库中，但不会被检索或引用。</p>
+            {!documentReadOnly && (
+              <div className="doc-availability">
+                <div>
+                  <strong>允许智能体在对话中引用</strong>
+                  <p>关闭后文档会保留在知识库中，但不会被检索或引用。</p>
+                </div>
+                <Switch
+                  checked={form.enabled}
+                  onChange={(checked) => updateForm('enabled', checked)}
+                  label="允许引用这份文档"
+                />
               </div>
-              <Switch
-                checked={form.enabled}
-                onChange={(checked) => updateForm('enabled', checked)}
-                label="允许引用这份文档"
-              />
-            </div>
+            )}
 
             {formError && <div className="form-error-banner">{formError}</div>}
           </form>
@@ -644,6 +975,32 @@ export function KnowledgePage() {
         onConfirm={() => void confirmDeleteDocument()}
         onClose={() => {
           if (!deleting) setDeleteOpen(false);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingFolderPath)}
+        title="用这个文件夹替换当前知识库？"
+        description={`连接后会替换当前 ${documents.length} 篇知识文档，并把该文件夹作为唯一知识来源。文件夹中的原文件不会被修改。`}
+        confirmLabel={folderBusy ? '正在同步…' : '连接并替换'}
+        loading={folderBusy}
+        onConfirm={() => {
+          if (pendingFolderPath) void connectFolder(pendingFolderPath);
+        }}
+        onClose={() => {
+          if (!folderBusy) setPendingFolderPath(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={disconnectFolderOpen}
+        title="断开知识库文件夹？"
+        description={`断开后不再自动读取文件夹。当前已同步的 ${documents.length} 篇文档会保留为知识库快照，并恢复手动编辑。`}
+        confirmLabel={folderBusy ? '正在断开…' : '断开连接'}
+        loading={folderBusy}
+        onConfirm={() => void disconnectFolder()}
+        onClose={() => {
+          if (!folderBusy) setDisconnectFolderOpen(false);
         }}
       />
     </div>

@@ -30,7 +30,7 @@ const ctx = {
       listBundles: async () => [
         {
           name: 'agent-bot-workbench',
-          version: '1.8.1',
+          version: '1.9.0',
           description: 'Workbench bundle',
           enabled: true,
           installed: true,
@@ -452,6 +452,80 @@ console.log(
   'short drama team template',
   shortDramaCommand?.roles.join('、') === '制片助理、脚本编剧、分镜设计师、图片生成师、视频生成师',
 );
+
+const knowledgeFolderRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-bot-knowledge-folder-'));
+fs.mkdirSync(path.join(knowledgeFolderRoot, '子目录'), { recursive: true });
+fs.writeFileSync(path.join(knowledgeFolderRoot, '项目规范.md'), '# 项目规范\n\n短剧项目的第一版知识内容。', 'utf8');
+fs.writeFileSync(path.join(knowledgeFolderRoot, '子目录', '提示词.txt'), '给图片生成师的提示词约定。', 'utf8');
+fs.writeFileSync(path.join(knowledgeFolderRoot, '忽略图片.png'), 'not a supported knowledge format', 'utf8');
+const folderConnectResponse = await json('POST', '/api/knowledge-folder', { path: knowledgeFolderRoot });
+const connectedFolderState = folderConnectResponse.payload;
+const folderDocA = connectedFolderState.documents.find((doc) => doc.folderRelativePath === '项目规范.md');
+console.log(
+  'knowledge folder connected',
+  folderConnectResponse.status,
+  connectedFolderState.knowledgeFolder?.path === knowledgeFolderRoot,
+  connectedFolderState.documents.length,
+  connectedFolderState.documents.every((doc) => doc.source === 'folder'),
+  Boolean(folderDocA?.id),
+);
+if (
+  folderConnectResponse.status !== 200 ||
+  connectedFolderState.knowledgeFolder?.path !== knowledgeFolderRoot ||
+  connectedFolderState.documents.length !== 2 ||
+  !folderDocA
+) {
+  throw new Error('Knowledge folder connection did not import the expected files.');
+}
+const folderDocAId = folderDocA.id;
+await new Promise((resolve) => setTimeout(resolve, 120));
+fs.writeFileSync(path.join(knowledgeFolderRoot, '项目规范.md'), '# 项目规范\n\n已更新的知识内容，应当自动同步到知识库。', 'utf8');
+fs.writeFileSync(path.join(knowledgeFolderRoot, '新增条目.md'), '# 新增条目\n\n来自文件夹的新知识。', 'utf8');
+fs.rmSync(path.join(knowledgeFolderRoot, '子目录', '提示词.txt'));
+const afterFolderAutoState = (await json('GET', '/api/state')).payload;
+const updatedFolderDocA = afterFolderAutoState.documents.find((doc) => doc.folderRelativePath === '项目规范.md');
+console.log(
+  'knowledge folder auto sync',
+  afterFolderAutoState.documents.length === 2,
+  updatedFolderDocA?.id === folderDocAId,
+  updatedFolderDocA?.content.includes('已更新的知识内容'),
+  afterFolderAutoState.documents.some((doc) => doc.folderRelativePath === '新增条目.md'),
+  afterFolderAutoState.documents.some((doc) => doc.folderRelativePath === '子目录/提示词.txt') === false,
+);
+if (
+  afterFolderAutoState.documents.length !== 2 ||
+  updatedFolderDocA?.id !== folderDocAId ||
+  !updatedFolderDocA.content.includes('已更新的知识内容')
+) {
+  throw new Error('Knowledge folder automatic sync did not update the folder-backed documents.');
+}
+const blockedManualDocument = await json('POST', '/api/documents', {
+  title: '手动文档',
+  content: '文件夹模式下不应被创建。',
+});
+console.log('knowledge folder blocks manual writes', blockedManualDocument.status === 409);
+const manualFolderSync = await json('POST', '/api/knowledge-folder/sync', {});
+console.log(
+  'knowledge folder manual sync',
+  manualFolderSync.status,
+  manualFolderSync.payload.knowledgeFolderSync?.fileCount === 2,
+);
+const disconnectedFolder = await json('DELETE', '/api/knowledge-folder', {});
+console.log(
+  'knowledge folder disconnected',
+  disconnectedFolder.status,
+  disconnectedFolder.payload.knowledgeFolder === null,
+  disconnectedFolder.payload.documents.length === 2,
+);
+if (
+  blockedManualDocument.status !== 409 ||
+  manualFolderSync.status !== 200 ||
+  disconnectedFolder.status !== 200 ||
+  disconnectedFolder.payload.knowledgeFolder !== null
+) {
+  throw new Error('Knowledge folder source did not enforce its source-of-truth behavior.');
+}
+fs.rmSync(knowledgeFolderRoot, { recursive: true, force: true });
 
 await new Promise((resolve) => server.close(resolve));
 for (const disposer of effects) if (typeof disposer === 'function') disposer();

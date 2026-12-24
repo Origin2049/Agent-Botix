@@ -4,6 +4,7 @@ import type {
   HostPluginsResponse,
   ImportCapabilityResponse,
   ImportDocumentResponse,
+  KnowledgeFolderSyncResponse,
   StateResponse,
 } from './types';
 
@@ -210,6 +211,12 @@ export const api = {
   updateDocument: (id: string, data: Record<string, unknown>) =>
     request<StateResponse>(`/api/documents/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteDocument: (id: string) => request<StateResponse>(`/api/documents/${id}`, { method: 'DELETE' }),
+  connectKnowledgeFolder: (path: string) =>
+    request<KnowledgeFolderSyncResponse>('/api/knowledge-folder', jsonBody({ path })),
+  syncKnowledgeFolder: () =>
+    request<KnowledgeFolderSyncResponse>('/api/knowledge-folder/sync', { method: 'POST' }),
+  disconnectKnowledgeFolder: () =>
+    request<StateResponse>('/api/knowledge-folder', { method: 'DELETE' }),
 
   createSession: (data: Record<string, unknown>) => request<StateResponse>('/api/sessions', jsonBody(data)),
   updateSession: (id: string, data: Record<string, unknown>) =>
