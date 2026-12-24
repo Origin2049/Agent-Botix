@@ -1,4 +1,5 @@
 import { buildCapabilityPromptSection } from './capabilities.js';
+import { resolveModelConfigForAgent } from './model-configs.js';
 
 export class ProviderError extends Error {
   constructor(message, status = 502) {
@@ -66,13 +67,19 @@ function explainHttpError(status, rawBody) {
 
 export async function streamFromProvider({ agent, session, db, onDelta }) {
   const settings = db.settings || {};
-  const apiKey = settings.apiKey || '';
+  const config = resolveModelConfigForAgent(settings, agent);
+  const apiKey = config?.apiKey || '';
   if (!apiKey) {
-    throw new ProviderError('尚未配置 API Key。请前往「设置 → 模型服务」填写密钥，或开启演示模式。', 400);
+    throw new ProviderError(
+      config
+        ? `「${config.name}」还没有填写 API Key。请前往「设置 → 模型服务」为这个模型配置密钥，或在 Bot 配置里改选其他专属模型。`
+        : '还没有可用的模型配置。请前往「设置 → 模型服务」添加模型并填写 API Key。',
+      400,
+    );
   }
-  const endpoint = buildEndpoint(settings.baseUrl);
+  const endpoint = buildEndpoint(config.baseUrl);
   const body = {
-    model: agent.model || settings.model,
+    model: config.model || agent.model || settings.model,
     messages: buildMessages(agent, session, db),
     temperature: typeof agent.temperature === 'number' ? agent.temperature : 0.6,
     stream: true,

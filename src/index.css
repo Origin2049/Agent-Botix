@@ -11226,3 +11226,220 @@ a:focus:not(:focus-visible) {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ───────────────────────────── Multiple model configurations ───────────────────────────── */
+
+.settings-card > .demo-mode-row {
+  margin-bottom: 13px;
+}
+
+.model-config-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.model-config-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 13px;
+  border: 1px solid #e4ece0;
+  border-radius: 14px;
+  background: #fcfdfb;
+  transition: border-color 0.16s, background 0.16s;
+}
+
+.model-config-card.is-default {
+  border-color: #cbdda9;
+  background: linear-gradient(110deg, #f8fcf1, #fff 70%);
+}
+
+.model-config-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  border-radius: 11px;
+}
+
+.model-config-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.model-config-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.model-config-title-row h3 {
+  margin: 0;
+  color: #344f3e;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 720;
+  letter-spacing: -0.02em;
+}
+
+.model-default-badge {
+  padding: 2px 6px;
+  color: #4f713d;
+  font-size: 8px;
+  font-weight: 650;
+  border-radius: 5px;
+  background: #e5f2d6;
+}
+
+.model-provider-tag {
+  padding: 2px 5px;
+  color: #819486;
+  font-size: 8px;
+  border-radius: 5px;
+  background: #f1f5ed;
+}
+
+.model-config-model {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 3px 0 0;
+  color: #657e6f;
+  font-size: 10px;
+}
+
+.model-config-model span {
+  max-width: 300px;
+  overflow: hidden;
+  color: #97a89c;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 8.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-config-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+  color: #8fa196;
+  font-size: 8.5px;
+}
+
+.model-key-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.model-key-state.is-ready {
+  color: #588150;
+}
+
+.model-key-state.is-missing {
+  color: #a37946;
+}
+
+.model-config-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  padding-top: 1px;
+}
+
+.model-config-actions .btn {
+  height: 28px;
+  gap: 4px;
+  padding: 0 8px;
+  font-size: 9px;
+  border-radius: 8px;
+}
+
+.model-config-actions .icon-btn {
+  width: 29px;
+  height: 29px;
+}
+
+.model-config-delete:hover {
+  color: #a95643;
+  background: #fbeee9;
+}
+
+.model-config-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 13px;
+}
+
+.model-config-footer .btn {
+  height: 33px;
+  font-size: 10px;
+}
+
+.model-config-footer .text-link {
+  font-size: 9.5px;
+}
+
+.model-config-tip {
+  margin-top: 14px;
+}
+
+.model-config-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 15px;
+  border: 1px dashed #d1e1c6;
+  border-radius: 14px;
+  background: #f8fbf4;
+}
+
+.model-config-empty > span {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  color: #6c8f59;
+  border-radius: 12px;
+  background: #e9f3dd;
+}
+
+.model-config-empty > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.model-config-empty strong {
+  display: block;
+  color: #48634e;
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+.model-config-empty p {
+  margin: 2px 0 0;
+  color: #8b9f91;
+  font-size: 9.5px;
+}
+
+@media (max-width: 720px) {
+  .model-config-card {
+    flex-wrap: wrap;
+  }
+
+  .model-config-actions {
+    width: 100%;
+    padding-left: 48px;
+  }
+}

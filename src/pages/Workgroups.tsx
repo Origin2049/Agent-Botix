@@ -45,7 +45,7 @@ export function WorkgroupsPage() {
       <PageHeader
         eyebrow="TEAM WORKGROUPS"
         title="协作组"
-        subtitle="由团队助手检查目标、匹配成员后拉起的 Bot 群组。每 10 轮提交与检查后，助手会停下来等待你的批准。"
+        subtitle="由总经理检查目标、匹配成员后拉起的 Bot 群组。每 10 轮提交与检查后，助手会停下来等待你的批准。"
       >
         <Link to="/agents" className="btn btn-secondary">
           <ArrowLeft size={16} />
@@ -87,7 +87,7 @@ export function WorkgroupsPage() {
             title={groups.length === 0 ? '还没有协作组' : '没有符合条件的协作组'}
             description={
               groups.length === 0
-                ? '在团队创建页点「发起团队协作」，把工作交给团队助手，它会检查目标并拉起合适的 Bot 成员。'
+                ? '在团队创建页点「发起团队协作」，把工作交给总经理，它会检查目标并拉起合适的 Bot 成员。'
                 : '换一个筛选条件或关键词，或者回到团队创建页发起新的协作。'
             }
             action={

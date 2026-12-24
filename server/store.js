@@ -6,6 +6,7 @@ import { createProductionState, localDateKey } from './seed.js';
 import { ensureCollaborationState } from './workgroups.js';
 import { ensureCapabilityState } from './capabilities.js';
 import { ensureArtifactState } from './artifacts.js';
+import { ensureModelConfigState, publicModelConfig } from './model-configs.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DATA_DIR = path.join(__dirname, '..', 'data');
@@ -83,6 +84,7 @@ export function resetDb({ preserveSettings = true } = {}) {
   const previousSettings = preserveSettings ? ensureDb()?.settings : null;
   db = createProductionState();
   if (previousSettings) db.settings = { ...db.settings, ...previousSettings, demoMode: false };
+  ensureModelConfigState(db);
   saveDb();
   return db;
 }
@@ -101,10 +103,12 @@ export function publicState() {
   if (ensureCapabilityState(current)) saveDb();
   if (ensureArtifactState(current)) saveDb();
   if (ensureAgentConfigFields(current)) saveDb();
-  const { apiKey = '', ...settings } = current.settings || {};
+  if (ensureModelConfigState(current)) saveDb();
+  const { apiKey = '', modelConfigs = [], ...settings } = current.settings || {};
   return {
     settings: {
       ...settings,
+      modelConfigs: (modelConfigs || []).map(publicModelConfig),
       hasApiKey: Boolean(apiKey),
       apiKeyHint: apiKey ? apiKey.slice(-4) : '',
     },
@@ -172,6 +176,7 @@ export function handleMissingDbField() {
   if (ensureCapabilityState(current)) saveDb();
   if (ensureArtifactState(current)) saveDb();
   if (ensureAgentConfigFields(current)) saveDb();
+  if (ensureModelConfigState(current)) saveDb();
 }
 
 export function ensureAgentConfigFields(db) {

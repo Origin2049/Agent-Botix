@@ -14,6 +14,7 @@ export interface Agent {
   description: string;
   systemPrompt: string;
   model: string;
+  modelConfigId?: string;
   color: string;
   icon: string;
   status: AgentStatus;
@@ -219,6 +220,20 @@ export interface Settings {
   demoMode: boolean;
   hasApiKey: boolean;
   apiKeyHint: string;
+  modelConfigs: ModelConfig[];
+  defaultModelConfigId: string | null;
+}
+
+export interface ModelConfig {
+  id: string;
+  name: string;
+  provider: 'deepseek' | 'openai' | 'custom';
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+  apiKeyHint: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface DailyMetric {

@@ -37,7 +37,6 @@ import { useStartChat } from '../hooks';
 import { getToolIcon } from '../icons';
 import {
   MODEL_LABELS,
-  PROVIDER_PRESETS,
   type Agent,
   type AppState,
   type ChatMessage,
@@ -84,6 +83,11 @@ const SUGGESTED_PROMPTS: Record<string, string[]> = {
     '把每周数据同步设计成自动化流程',
     '梳理一个审批流程的异常处理',
     '如何给自动发布流程加上人工确认？',
+  ],
+  'agent-assistant': [
+    '帮我创建一个内容策划的 Bot',
+    '帮我组建团队：内容策划、视觉设计师、数据分析师',
+    '创建一个数据分析师 Bot，负责留存分析',
   ],
 };
 
@@ -526,8 +530,15 @@ function ChatPageInner({ state }: { state: AppState }) {
   const activeTools = (activeAgent?.tools || [])
     .map((id) => toolMap.get(id))
     .filter((tool): tool is ToolItem => Boolean(tool && tool.enabled));
-  const enabledDocs = documents.filter((document) => document.enabled);
-  const usingDemo = settings.demoMode || !settings.hasApiKey;
+  const selectedKnowledgeIds = new Set(activeAgent?.knowledgeIds || []);
+  const enabledDocs = documents.filter((document) => document.enabled && selectedKnowledgeIds.has(document.id));
+  const usingDemo = settings.demoMode;
+  const activeModelConfig = activeAgent
+    ? settings.modelConfigs.find((config) => config.id === activeAgent.modelConfigId) ||
+      settings.modelConfigs.find((config) => config.id === settings.defaultModelConfigId) ||
+      settings.modelConfigs[0] ||
+      null
+    : null;
   const prompts = activeAgent ? SUGGESTED_PROMPTS[activeAgent.id] || GENERIC_PROMPTS : GENERIC_PROMPTS;
 
   const sortedOnlineAgents = useMemo(
@@ -934,10 +945,10 @@ function ChatPageInner({ state }: { state: AppState }) {
                   </Link>
                 ))}
                 {enabledDocs.length === 0 && (
-                  <span className="context-empty-line">暂未启用任何知识文档</span>
+                  <span className="context-empty-line">这个 Bot 还没有选中的知识文档</span>
                 )}
               </div>
-              <p className="context-note">对话时会优先检索已启用的知识文档。</p>
+              <p className="context-note">对话时只带入该 Bot 在「知识库配置」中选中的已启用文档。</p>
             </div>
           </div>
           <div className="context-foot">
@@ -945,7 +956,9 @@ function ChatPageInner({ state }: { state: AppState }) {
               <i />
               {usingDemo
                 ? '演示模式 · 本地生成'
-                : `${PROVIDER_PRESETS[settings.provider]?.label || '模型服务'} · ${MODEL_LABELS[activeAgent.model] || activeAgent.model}`}
+                : activeModelConfig
+                  ? activeModelConfig.name
+                  : '未配置模型服务'}
             </span>
           </div>
         </aside>

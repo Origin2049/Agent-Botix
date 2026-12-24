@@ -39,7 +39,7 @@ interface AgentFormState {
   role: string;
   description: string;
   systemPrompt: string;
-  model: string;
+  modelConfigId: string;
   color: string;
   icon: string;
   tools: string[];
@@ -51,13 +51,13 @@ interface AgentFormState {
 const DEFAULT_PROMPT =
   '你是一位专业、可靠的团队搭档。先理解用户的目标与上下文，再给出清晰、可执行的回答。回答时先给结论，再说明依据与下一步；不确定时明确说明，不编造事实。';
 
-function createBlankForm(agentCount: number, defaultModel: string): AgentFormState {
+function createBlankForm(agentCount: number): AgentFormState {
   return {
     name: '',
     role: '',
     description: '',
     systemPrompt: '',
-    model: defaultModel,
+    modelConfigId: '',
     color: AGENT_COLORS[agentCount % AGENT_COLORS.length],
     icon: 'sparkles',
     tools: [],
@@ -73,7 +73,7 @@ function formFromAgent(agent: Agent): AgentFormState {
     role: agent.role,
     description: agent.description,
     systemPrompt: agent.systemPrompt,
-    model: agent.model,
+    modelConfigId: agent.modelConfigId || '',
     color: agent.color,
     icon: agent.icon,
     tools: [...agent.tools],
@@ -105,7 +105,7 @@ export function AgentsPage() {
 
   const openCreate = () => {
     setEditing(null);
-    setForm(createBlankForm(agents.length, settings.model));
+    setForm(createBlankForm(agents.length));
     setFormError('');
     setDrawerOpen(true);
   };
@@ -150,9 +150,12 @@ export function AgentsPage() {
     return agents.filter((agent) => {
       if (filter !== 'all' && agent.status !== filter) return false;
       if (!needle) return true;
-      return `${agent.name} ${agent.role} ${agent.description} ${agent.model}`.toLowerCase().includes(needle);
+      const modelConfigName = settings.modelConfigs.find((config) => config.id === agent.modelConfigId)?.name || '';
+      return `${agent.name} ${agent.role} ${agent.description} ${agent.model} ${modelConfigName}`
+        .toLowerCase()
+        .includes(needle);
     });
-  }, [agents, filter, query]);
+  }, [agents, filter, query, settings.modelConfigs]);
 
   const counts = {
     all: agents.length,
@@ -209,7 +212,7 @@ export function AgentsPage() {
         role,
         description: form.description.trim(),
         systemPrompt: form.systemPrompt.trim() || DEFAULT_PROMPT,
-        model: form.model || settings.model,
+        modelConfigId: form.modelConfigId,
         color: form.color,
         icon: form.icon,
         tools: form.tools,
@@ -255,17 +258,10 @@ export function AgentsPage() {
     if (formError) setFormError('');
   };
 
-  const modelOptions = Array.from(
-    new Set([
-      settings.model,
-      'deepseek-chat',
-      'deepseek-reasoner',
-      'gpt-4o',
-      'gpt-4o-mini',
-      'claude-sonnet-4-5',
-      ...(editing ? [editing.model] : []),
-    ].filter(Boolean)),
-  );
+  const defaultModelConfig =
+    settings.modelConfigs.find((config) => config.id === settings.defaultModelConfigId) ||
+    settings.modelConfigs[0] ||
+    null;
 
   return (
     <div className="page agents-page">
@@ -357,6 +353,7 @@ export function AgentsPage() {
       ) : (
         <div className="agent-grid">
           {visibleAgents.map((agent) => {
+            const modelConfig = settings.modelConfigs.find((config) => config.id === agent.modelConfigId);
             const activeTools = agent.tools
               .map((id) => tools.find((tool) => tool.id === id))
               .filter((tool): tool is ToolItem => Boolean(tool && tool.enabled));
@@ -372,7 +369,7 @@ export function AgentsPage() {
                   <div className="agent-card-id">
                     <div className="agent-name-row">
                       <h3>{agent.name}</h3>
-                      {agent.kind === 'assistant' && <span className="assistant-badge">团队助手</span>}
+                      {agent.kind === 'assistant' && <span className="assistant-badge">系统 Bot</span>}
                       <span className={cn('status-pill', agent.status === 'online' ? 'is-online' : 'is-paused')}>
                         <i />
                         {agent.status === 'online' ? '在线' : '已暂停'}
@@ -395,7 +392,9 @@ export function AgentsPage() {
                     <Sparkles size={13} />
                     {MODEL_LABELS[agent.model] || agent.model}
                   </span>
-                  <span className="temperature-note">温度 {agent.temperature.toFixed(2)}</span>
+                  <span className="temperature-note">
+                    {modelConfig ? `专属 · ${modelConfig.name}` : '默认模型'} · 温度 {agent.temperature.toFixed(2)}
+                  </span>
                 </div>
 
                 <div className="agent-tool-chips">
@@ -625,17 +624,28 @@ export function AgentsPage() {
               </label>
               <div className="form-grid-2">
                 <label className="field">
-                  <span className="field-label">模型</span>
+                  <span className="field-label">专属模型</span>
                   <span className="select-wrap">
-                    <select value={form.model} onChange={(event) => updateForm('model', event.target.value)}>
-                      {modelOptions.map((model) => (
-                        <option key={model} value={model}>
-                          {MODEL_LABELS[model] || model}
+                    <select
+                      value={form.modelConfigId}
+                      onChange={(event) => updateForm('modelConfigId', event.target.value)}
+                      disabled={settings.modelConfigs.length === 0}
+                    >
+                      <option value="">
+                        {defaultModelConfig
+                          ? `跟随默认 · ${defaultModelConfig.name}`
+                          : '跟随默认（尚未配置模型）'}
+                      </option>
+                      {settings.modelConfigs.map((config) => (
+                        <option key={config.id} value={config.id}>
+                          {config.name}
+                          {config.id === settings.defaultModelConfigId ? '（默认）' : ''}
                         </option>
                       ))}
                     </select>
                     <ChevronDown size={15} />
                   </span>
+                  <span className="field-help">可在「设置 → 模型服务」配置多个模型，为这个 Bot 指定专属模型。</span>
                 </label>
                 <label className="field">
                   <span className="field-label">

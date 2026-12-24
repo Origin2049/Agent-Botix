@@ -48,7 +48,7 @@ export function WorkgroupCard({ group, agents }: WorkgroupCardProps) {
       <p className="workgroup-card-brief">{truncate(group.brief, 110)}</p>
       <div className="workgroup-card-team">
         {assistant && (
-          <span className="workgroup-card-assistant" title={`${assistant.name} · 团队助手`}>
+          <span className="workgroup-card-assistant" title={`${assistant.name} · 总经理`}>
             <AgentAvatar agent={assistant} size="xs" />
             助手 {assistant.name}
           </span>

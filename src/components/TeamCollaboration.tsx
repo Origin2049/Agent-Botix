@@ -69,7 +69,7 @@ export function TeamCollaborationPanel() {
     if (saving) return;
     const cleanBrief = brief.trim();
     if (cleanBrief.length < 8) {
-      setError('请把工作目标写得更具体一些（至少 8 个字），助手 Bot 才能准确检查与分工。');
+      setError('请把工作目标写得更具体一些（至少 8 个字），总经理才能准确检查与分工。');
       return;
     }
     setSaving(true);
@@ -79,7 +79,7 @@ export function TeamCollaborationPanel() {
       applyState(response);
       setSaving(false);
       setOpen(false);
-      toast('助手 Bot 已检查任务并拉起协作组');
+      toast('总经理已检查任务并拉起协作组');
       navigate(`/workgroups/${response.id}`);
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : '发起协作失败，请稍后重试。');
@@ -102,12 +102,12 @@ export function TeamCollaborationPanel() {
         <div className="team-assistant-copy">
           <span className="team-assistant-kicker">
             <Sparkles size={12} />
-            TEAM ASSISTANT
+            GENERAL MANAGER
           </span>
-          <h2>{assistant ? `${assistant.name} · ${assistant.role}` : '团队助手尚未就位'}</h2>
+          <h2>{assistant ? `${assistant.name} · ${assistant.role}` : '总经理尚未就位'}</h2>
           <p>
             {assistant?.description ||
-              '助手 Bot 会把你的目标拆成分工，拉起合适的成员组队，逐轮检查提交并安排下一步。'}
+              '总经理会把你的目标拆成分工，拉起合适的成员组队，逐轮检查提交并安排下一步。'}
           </p>
           <div className="team-assistant-rules">
             <span>
@@ -168,7 +168,7 @@ export function TeamCollaborationPanel() {
         open={open}
         onClose={closeComposer}
         title="发起团队协作"
-        subtitle="告诉助手 Bot 你要完成什么，它会检查目标、选择成员、拉起协作组并跟进每一轮。"
+        subtitle="告诉总经理你要完成什么，它会检查目标、选择成员、拉起协作组并跟进每一轮。"
         width="lg"
         footer={
           <div className="drawer-footer-row">
@@ -179,7 +179,7 @@ export function TeamCollaborationPanel() {
               </button>
               <button type="submit" form="workgroup-form" className="btn btn-primary" disabled={saving}>
                 {saving ? <LoaderCircle size={16} className="spin" /> : <Sparkles size={16} />}
-                {saving ? '助手正在分工…' : '交给助手 Bot'}
+                {saving ? '助手正在分工…' : '交给总经理'}
               </button>
             </div>
           </div>
@@ -247,7 +247,7 @@ export function TeamCollaborationPanel() {
           <div className="workgroup-composer-note">
             <Check size={15} />
             <span>
-              助手 Bot 会自动选择最合适的在线成员组队。每完成 10 轮，它都会停下向你汇报并等待批准，不会自动开启下一批。
+              总经理会自动选择最合适的在线成员组队。每完成 10 轮，它都会停下向你汇报并等待批准，不会自动开启下一批。
             </span>
           </div>
         </form>

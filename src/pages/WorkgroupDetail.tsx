@@ -34,7 +34,7 @@ function messageAuthor(
   }
   if (message.role === 'assistant') {
     const agent = assistant || agents.find((item) => item.id === message.authorId);
-    return { name: agent?.name || '助手 Bot', note: '团队助手', agent };
+    return { name: agent?.name || '总经理', note: '总经理', agent };
   }
   if (message.role === 'member') {
     const agent = agents.find((item) => item.id === message.authorId);
@@ -177,7 +177,7 @@ export function WorkgroupDetailPage() {
         <div className="workgroup-assistant-chip">
           {assistant && <AgentAvatar agent={assistant} size="sm" showStatus />}
           <span>
-            <strong>{assistant?.name || '助手 Bot'} · 团队助手</strong>
+            <strong>{assistant?.name || '总经理'} · 总经理</strong>
             <small>检查目标、分工、每轮验收并跟进汇报</small>
           </span>
         </div>

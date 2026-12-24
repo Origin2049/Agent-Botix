@@ -15,6 +15,7 @@ import {
 } from './store.js';
 import { generateDemoReply } from './demo.js';
 import { ProviderError, streamFromProvider, testProvider } from './provider.js';
+import { maybeHandleManagerCommand } from './team-manager.js';
 import {
   WorkgroupError,
   advanceWorkgroup,
@@ -45,6 +46,17 @@ import {
   findArtifactSpace,
   updateArtifactSpace,
 } from './artifacts.js';
+import {
+  ModelConfigError,
+  createModelConfig,
+  deleteModelConfig,
+  ensureModelConfigState,
+  getDefaultModelConfig,
+  getModelConfig,
+  modelCandidateFromInput,
+  setDefaultModelConfig,
+  updateModelConfig,
+} from './model-configs.js';
 
 export function createApiApp(options = {}) {
   const app = express();
@@ -192,13 +204,28 @@ app.post('/api/agents', (req, res) => {
   const knowledgeIds = uniqueStringIds(body.knowledgeIds);
   const requirement = validateAgentRequirements(db, { role, systemPrompt, tools, plugins, knowledgeIds });
   if (requirement) return fail(res, 400, requirement);
+  const defaultModelConfig = getDefaultModelConfig(db.settings);
+  let modelConfigId;
+  let model = cleanText(body.model, 100) || defaultModelConfig?.model || db.settings.model;
+  if (body.modelConfigId !== undefined) {
+    const requestedId = cleanText(body.modelConfigId, 80);
+    if (requestedId) {
+      const requestedConfig = getModelConfig(db.settings, requestedId);
+      if (!requestedConfig) return fail(res, 400, '所选的专属模型配置不存在，请重新选择。');
+      modelConfigId = requestedConfig.id;
+      model = requestedConfig.model;
+    } else {
+      model = defaultModelConfig?.model || db.settings.model;
+    }
+  }
   const agent = {
     id: newId('agent'),
     name,
     role,
     description: cleanText(body.description, 240) || `专注${role}工作的智能搭档。`,
     systemPrompt,
-    model: cleanText(body.model, 100) || db.settings.model,
+    model,
+    ...(modelConfigId ? { modelConfigId } : {}),
     color: /^#[0-9a-fA-F]{6}$/.test(body.color || '') ? body.color : '#5B8FF9',
     icon: cleanText(body.icon, 40) || 'sparkles',
     status: 'online',
@@ -259,7 +286,20 @@ app.put('/api/agents/:id', (req, res) => {
   }
   if (body.description !== undefined) agent.description = cleanText(body.description, 240);
   if (body.systemPrompt !== undefined) agent.systemPrompt = cleanText(body.systemPrompt, 6000);
-  if (body.model !== undefined) agent.model = cleanText(body.model, 100) || db.settings.model;
+  if (body.modelConfigId !== undefined) {
+    const requestedId = cleanText(body.modelConfigId, 80);
+    if (requestedId) {
+      const requestedConfig = getModelConfig(db.settings, requestedId);
+      if (!requestedConfig) return fail(res, 400, '所选的专属模型配置不存在，请重新选择。');
+      agent.modelConfigId = requestedConfig.id;
+      agent.model = requestedConfig.model;
+    } else {
+      delete agent.modelConfigId;
+      agent.model = getDefaultModelConfig(db.settings)?.model || db.settings.model || agent.model;
+    }
+  } else if (body.model !== undefined) {
+    agent.model = cleanText(body.model, 100) || db.settings.model;
+  }
   if (body.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(body.color)) agent.color = body.color;
   if (body.icon !== undefined) agent.icon = cleanText(body.icon, 40) || 'sparkles';
   if (body.temperature !== undefined) agent.temperature = clampTemperature(body.temperature, agent.temperature);
@@ -289,7 +329,7 @@ app.delete('/api/agents/:id', (req, res) => {
   const db = getDb();
   const agent = findAgent(req.params.id);
   if (!agent) return fail(res, 404, '没有找到这个智能体。');
-  if (agent.kind === 'assistant') return fail(res, 400, '团队助手负责分工与协作跟进，不能删除。');
+  if (agent.kind === 'assistant') return fail(res, 400, '总经理负责分工与协作跟进，不能删除。');
   db.agents = db.agents.filter((item) => item.id !== agent.id);
   db.tasks.forEach((task) => {
     if (task.agentId === agent.id) task.agentId = null;
@@ -909,7 +949,58 @@ app.post('/api/chat', async (req, res) => {
 
   const startedAt = Date.now();
   const settings = db.settings || {};
-  const demo = Boolean(settings.demoMode) || !settings.apiKey;
+  const demo = Boolean(settings.demoMode);
+
+  const managerResult = agent.kind === 'assistant' ? maybeHandleManagerCommand(db, agent, content) : null;
+  if (managerResult) {
+    writeEvent(res, 'status', {
+      text: managerResult.created.length ? '总经理小序正在按你的想法组建团队…' : '总经理小序正在整理团队计划…',
+    });
+    for (const item of managerResult.created) {
+      addLog(
+        'success',
+        '新建智能体',
+        `总经理小序在对话中创建了「${item.agent.name}」担任${item.agent.role}，已完成角色设定、工具箱与知识库配置。`,
+        { agentId: item.agent.id, duration: 0.4 },
+      );
+    }
+    for (const doc of managerResult.createdDocuments) {
+      addLog('info', '知识库更新', `总经理小序为岗位创建了知识文档《${doc.title}》。`, { duration: 0.3 });
+    }
+    saveDb();
+    if (managerResult.created.length) {
+      writeEvent(res, 'status', { text: '新成员已创建，正在整理汇报…' });
+    }
+    await sleep(240);
+    for (const chunk of demoChunks(managerResult.reply)) {
+      if (res.destroyed) break;
+      writeEvent(res, 'delta', { content: chunk });
+      await sleep(9);
+    }
+    if (!res.destroyed) {
+      const assistantMessage = {
+        id: newId('msg'),
+        role: 'assistant',
+        content: managerResult.reply,
+        createdAt: nowIso(),
+        demo,
+      };
+      session.messages.push(assistantMessage);
+      session.updatedAt = nowIso();
+      agent.stats.conversations = (agent.stats.conversations || 0) + 1;
+      agent.stats.tokens = (agent.stats.tokens || 0) + Math.max(1, Math.round(managerResult.reply.length * 1.2));
+      addLog('success', '对话完成', `${agent.name}回应了团队组建需求。`, {
+        agentId: agent.id,
+        duration: Math.max(0.1, Math.round(((Date.now() - startedAt) / 1000) * 10) / 10),
+      });
+      saveDb();
+      writeEvent(res, 'done', { message: assistantMessage, title: session.title });
+      res.end();
+      return;
+    }
+    res.end();
+    return;
+  }
 
   if (demo) {
     try {
@@ -1012,13 +1103,98 @@ app.post('/api/chat', async (req, res) => {
   }
 });
 
+// ───────────────────────────── Model configurations ─────────────────────────────
+
+function failModelConfig(res, error) {
+  if (error instanceof ModelConfigError) return fail(res, error.status, error.message);
+  console.error('[model config error]', error);
+  return fail(res, 500, '模型配置操作失败，请稍后重试。');
+}
+
+app.post('/api/model-configs', (req, res) => {
+  const db = getDb();
+  try {
+    ensureModelConfigState(db);
+    const config = createModelConfig(db, req.body || {});
+    addLog('success', '模型配置', `已添加模型配置「${config.name}」。`, { duration: 0.2 });
+    saveDb();
+    replyState(res, { id: config.id });
+  } catch (error) {
+    failModelConfig(res, error);
+  }
+});
+
+app.post('/api/model-configs/test', async (req, res) => {
+  const db = getDb();
+  ensureModelConfigState(db);
+  const body = req.body || {};
+  if (!['deepseek', 'openai', 'custom'].includes(body.provider)) {
+    return fail(res, 400, '模型服务商不正确。');
+  }
+  const candidate = modelCandidateFromInput(db.settings, body);
+  if (!/^https?:\/\//i.test(candidate.baseUrl)) {
+    return fail(res, 400, 'API Base URL 需要以 http:// 或 https:// 开头。');
+  }
+  if (!candidate.model) return fail(res, 400, '请填写模型名称。');
+  try {
+    const result = await testProvider({
+      ...candidate,
+      demoMode: false,
+    });
+    res.json(result);
+  } catch (error) {
+    if (error instanceof ProviderError) return fail(res, error.status || 502, error.message);
+    console.error('[model config test error]', error);
+    fail(res, 500, '连接测试失败，请稍后重试。');
+  }
+});
+
+app.put('/api/model-configs/:id', (req, res) => {
+  const db = getDb();
+  try {
+    ensureModelConfigState(db);
+    const config = updateModelConfig(db, req.params.id, req.body || {});
+    addLog('info', '模型配置', `已更新模型配置「${config.name}」。`, { duration: 0.2 });
+    saveDb();
+    replyState(res);
+  } catch (error) {
+    failModelConfig(res, error);
+  }
+});
+
+app.post('/api/model-configs/:id/default', (req, res) => {
+  const db = getDb();
+  try {
+    ensureModelConfigState(db);
+    const config = setDefaultModelConfig(db, req.params.id);
+    addLog('info', '模型配置', `已将「${config.name}」设为工作区默认模型。`, { duration: 0.2 });
+    saveDb();
+    replyState(res);
+  } catch (error) {
+    failModelConfig(res, error);
+  }
+});
+
+app.delete('/api/model-configs/:id', (req, res) => {
+  const db = getDb();
+  try {
+    ensureModelConfigState(db);
+    const config = deleteModelConfig(db, req.params.id);
+    addLog('info', '模型配置', `已删除模型配置「${config.name}」。`, { duration: 0.2 });
+    saveDb();
+    replyState(res);
+  } catch (error) {
+    failModelConfig(res, error);
+  }
+});
+
 // ───────────────────────────── Settings & maintenance ─────────────────────────────
 
 app.put('/api/settings', (req, res) => {
   const db = getDb();
   const body = req.body || {};
   const settings = db.settings;
-  const previousProvider = settings.provider;
+  ensureModelConfigState(db);
   const previousDemo = settings.demoMode;
   if (body.workspaceName !== undefined) {
     const value = cleanText(body.workspaceName, 30);
@@ -1027,29 +1203,9 @@ app.put('/api/settings', (req, res) => {
   }
   if (body.workspaceTagline !== undefined) settings.workspaceTagline = cleanText(body.workspaceTagline, 80);
   if (body.ownerName !== undefined) settings.ownerName = cleanText(body.ownerName, 20) || '管理员';
-  if (body.provider !== undefined) {
-    if (!['deepseek', 'openai', 'custom'].includes(body.provider)) return fail(res, 400, '模型服务类型不正确。');
-    settings.provider = body.provider;
-  }
-  if (body.baseUrl !== undefined) {
-    const value = cleanText(body.baseUrl, 300).replace(/\/+$/, '');
-    if (!/^https?:\/\//i.test(value)) return fail(res, 400, 'API 地址需要以 http:// 或 https:// 开头。');
-    settings.baseUrl = value;
-  }
-  if (body.model !== undefined) {
-    const value = cleanText(body.model, 100);
-    if (!value) return fail(res, 400, '默认模型不能为空。');
-    settings.model = value;
-  }
   if (typeof body.demoMode === 'boolean') settings.demoMode = body.demoMode;
-  if (body.clearApiKey === true) settings.apiKey = '';
-  if (typeof body.apiKey === 'string' && body.apiKey.trim()) settings.apiKey = body.apiKey.trim().slice(0, 500);
 
-  const serviceChanged =
-    settings.provider !== previousProvider ||
-    settings.demoMode !== previousDemo ||
-    typeof body.apiKey === 'string' && body.apiKey.trim() ||
-    body.clearApiKey === true;
+  const serviceChanged = settings.demoMode !== previousDemo;
   addLog(
     'info',
     '工作区设置',

@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { api } from '../api';
+import { ModelConfigManager } from '../components/ModelConfigManager';
 import { ConfirmDialog } from '../components/Overlays';
 import { PageHeader } from '../components/PageHeader';
 import { Switch } from '../components/Switch';
@@ -290,7 +291,7 @@ function SettingsInner({
     const payload = {
       exportedAt: new Date().toISOString(),
       application: 'Agent Bot Workbench',
-      version: '1.5.0',
+      version: '1.6.0',
       state,
     };
     downloadTextFile(`agent-bot-workspace-${localDateKey()}.json`, JSON.stringify(payload, null, 2));
@@ -299,9 +300,14 @@ function SettingsInner({
 
   const totalTokens = agents.reduce((sum, agent) => sum + (agent.stats?.tokens || 0), 0);
   const usingDemo = settings.demoMode;
-  const modelServiceReady = settings.hasApiKey && !settings.demoMode;
-  const ActiveProviderIcon = PROVIDER_ICONS[settings.provider];
-  const activeProvider = PROVIDER_PRESETS[settings.provider];
+  const defaultModelConfig =
+    settings.modelConfigs.find((config) => config.id === settings.defaultModelConfigId) ||
+    settings.modelConfigs[0] ||
+    null;
+  const activeProviderKey = defaultModelConfig?.provider || settings.provider;
+  const modelServiceReady = Boolean(defaultModelConfig?.hasApiKey) && !settings.demoMode;
+  const ActiveProviderIcon = PROVIDER_ICONS[activeProviderKey];
+  const activeProvider = PROVIDER_PRESETS[activeProviderKey];
   const workspaceDirty =
     workspaceForm.workspaceName !== settings.workspaceName ||
     workspaceForm.ownerName !== settings.ownerName ||
@@ -376,206 +382,7 @@ function SettingsInner({
             </form>
           </section>
 
-          <section className="settings-card">
-            <header className="settings-card-head">
-              <span className="settings-card-icon tone-blue">
-                <Sparkles size={19} />
-              </span>
-              <div>
-                <h2>模型服务</h2>
-                <p>选择服务商并填写密钥后，即可让智能体调用真实的大语言模型；也可以先用演示模式体验。</p>
-              </div>
-            </header>
-            <form className="form-stack" onSubmit={saveService}>
-              <div className="field">
-                <span className="field-label">服务商</span>
-                <div className="provider-picker" role="group" aria-label="选择模型服务商">
-                  {(Object.keys(PROVIDER_PRESETS) as ProviderKey[]).map((key) => {
-                    const preset = PROVIDER_PRESETS[key];
-                    const Icon = PROVIDER_ICONS[key];
-                    const tone = PROVIDER_TONES[key];
-                    const active = serviceForm.provider === key;
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        className={cn('provider-choice', active && 'is-active')}
-                        onClick={() => selectProvider(key)}
-                        aria-pressed={active}
-                      >
-                        <span className="provider-choice-icon" style={{ color: tone, background: `${tone}18` }}>
-                          <Icon size={20} />
-                        </span>
-                        <span className="provider-choice-copy">
-                          <strong>{preset.label}</strong>
-                          <small>{preset.description}</small>
-                        </span>
-                        <span className="provider-radio">{active && <Check size={12} />}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className={cn('demo-mode-row', serviceForm.demoMode && 'is-on')}>
-                <span className="demo-mode-icon">
-                  <Sparkles size={18} />
-                </span>
-                <div>
-                  <strong>演示模式</strong>
-                  <p>
-                    开启后，回复由本地模板生成，不会调用任何外部接口，也不需要 API Key。
-                    适合先体验完整工作流。
-                  </p>
-                </div>
-                <Switch
-                  checked={serviceForm.demoMode}
-                  onChange={(checked) => {
-                    setServiceForm({ ...serviceForm, demoMode: checked });
-                    setFeedback(null);
-                    setServiceError('');
-                  }}
-                  label="演示模式"
-                />
-              </div>
-
-              <div className="form-grid-2">
-                <label className="field">
-                  <span className="field-label">API Base URL</span>
-                  <input
-                    value={serviceForm.baseUrl}
-                    onChange={(event) => {
-                      setServiceForm({ ...serviceForm, baseUrl: event.target.value });
-                      setFeedback(null);
-                      if (serviceError) setServiceError('');
-                    }}
-                    placeholder="https://api.deepseek.com"
-                    spellCheck={false}
-                    autoComplete="off"
-                  />
-                  <span className="field-help">兼容 OpenAI Chat Completions 协议即可</span>
-                </label>
-                <label className="field">
-                  <span className="field-label">默认模型</span>
-                  <input
-                    value={serviceForm.model}
-                    onChange={(event) => {
-                      setServiceForm({ ...serviceForm, model: event.target.value });
-                      setFeedback(null);
-                      if (serviceError) setServiceError('');
-                    }}
-                    placeholder="deepseek-chat"
-                    spellCheck={false}
-                    autoComplete="off"
-                  />
-                  <span className="field-help">新建智能体时会默认使用这个模型</span>
-                </label>
-              </div>
-
-              <label className="field">
-                <span className="field-label">
-                  API Key
-                  {settings.hasApiKey && !clearApiKey && (
-                    <span className="saved-key-hint">
-                      <ShieldCheck size={13} />
-                      已保存 ••••{settings.apiKeyHint}
-                    </span>
-                  )}
-                  {clearApiKey && <span className="clearing-key-hint">保存后将清除已保存的密钥</span>}
-                </span>
-                <span className="secret-input-wrap">
-                  <KeyRound size={15} />
-                  <input
-                    type={showKey ? 'text' : 'password'}
-                    value={serviceForm.apiKey}
-                    onChange={(event) => {
-                      setServiceForm({ ...serviceForm, apiKey: event.target.value });
-                      if (event.target.value) setClearApiKey(false);
-                      setFeedback(null);
-                      if (serviceError) setServiceError('');
-                    }}
-                    placeholder={settings.hasApiKey ? `留空则保留已保存的密钥（••••${settings.apiKeyHint}）` : 'sk-…'}
-                    autoComplete="new-password"
-                    spellCheck={false}
-                    disabled={clearApiKey}
-                  />
-                  <button
-                    type="button"
-                    className="secret-eye-btn"
-                    onClick={() => setShowKey((value) => !value)}
-                    aria-label={showKey ? '隐藏 API Key' : '显示 API Key'}
-                    disabled={clearApiKey}
-                  >
-                    {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
-                  </button>
-                </span>
-                <span className="field-help">
-                  密钥只保存在本机数据文件中，前端仅显示末尾四位。
-                  {settings.hasApiKey && !clearApiKey && !serviceForm.apiKey && (
-                    <>
-                      {' '}
-                      <button
-                        type="button"
-                        className="inline-danger-link"
-                        onClick={() => {
-                          setClearApiKey(true);
-                          setServiceForm({ ...serviceForm, apiKey: '' });
-                          setFeedback(null);
-                          setServiceError('');
-                        }}
-                      >
-                        移除已保存的密钥
-                      </button>
-                    </>
-                  )}
-                </span>
-              </label>
-
-              {feedback && (
-                <div className={cn('connection-feedback', `is-${feedback.tone}`)} role="status">
-                  {feedback.tone === 'success' ? <CircleCheck size={17} /> : <CircleAlert size={17} />}
-                  <span>{feedback.message}</span>
-                </div>
-              )}
-              {serviceError && <div className="form-error-banner">{serviceError}</div>}
-
-              <div className="settings-form-foot service-form-foot">
-                <div className="service-form-status">
-                  {!serviceForm.demoMode && !keyAvailableAfterSave ? (
-                    <span className="unsaved-hint is-warning">
-                      <CircleAlert size={13} />
-                      关闭演示模式前需要填写 API Key
-                    </span>
-                  ) : usingDemo ? (
-                    <span className="unsaved-hint is-clean">
-                      <Sparkles size={13} />
-                      当前运行在演示模式，无需外部连接
-                    </span>
-                  ) : (
-                    <span className="unsaved-hint is-clean">
-                      <i className="live-dot" />
-                      将使用{activeProvider?.label || serviceForm.provider}的模型服务
-                    </span>
-                  )}
-                </div>
-                <div className="drawer-footer-actions">
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => void testConnection()}
-                    disabled={testing || serviceSaving}
-                  >
-                    {testing ? <LoaderCircle size={15} className="spin" /> : <Waves size={15} />}
-                    {testing ? '正在测试…' : '测试连接'}
-                  </button>
-                  <button type="submit" className="btn btn-primary" disabled={serviceSaving}>
-                    {serviceSaving ? <LoaderCircle size={16} className="spin" /> : <Save size={15} />}
-                    {serviceSaving ? '正在保存…' : '保存模型配置'}
-                  </button>
-                </div>
-              </div>
-            </form>
-          </section>
+          <ModelConfigManager />
 
           <section className="settings-card">
             <header className="settings-card-head">
@@ -607,7 +414,7 @@ function SettingsInner({
                 </span>
                 <div>
                   <strong>清空工作区数据</strong>
-                  <p>清空 Bot、任务、知识文档、对话、协作组、产物空间与日志，从空白生产工作区重新开始。团队助手会重置，模型配置会保留。</p>
+                  <p>清空 Bot、任务、知识文档、对话、协作组、产物空间与日志，从空白生产工作区重新开始。总经理会重置，模型配置会保留。</p>
                 </div>
                 <button type="button" className="btn btn-danger-outline" onClick={() => setResetOpen(true)}>
                   <RotateCcw size={15} />
@@ -619,7 +426,7 @@ function SettingsInner({
 
           <div className="settings-version-row">
             <span>Agent Bot Workbench</span>
-            <span>v1.5.0</span>
+            <span>v1.6.0</span>
             <span>本地优先 · 数据由你掌控</span>
           </div>
         </div>
@@ -640,13 +447,15 @@ function SettingsInner({
               </span>
             </div>
             <h3>{activeProvider?.label || '模型服务'}</h3>
-            <p className="active-model-name">{MODEL_LABELS[settings.model] || settings.model}</p>
+            <p className="active-model-name">
+              {defaultModelConfig?.name || MODEL_LABELS[settings.model] || settings.model}
+            </p>
             <p className="active-provider-desc">
               {usingDemo
                 ? '回复由本地模板生成，适合先体验工作流。'
                 : modelServiceReady
-                  ? '智能体将调用已配置的模型服务进行实时推理。'
-                  : '填写 API Key 并保存后，Bot 才会开始真实对话。'}
+                  ? `${settings.modelConfigs.length} 个模型配置可用；新 Bot 默认使用这里的「默认模型」，也可在 Bot 中指定专属模型。`
+                  : '为默认模型填写 API Key 并保存后，新 Bot 才会开始真实对话。'}
             </p>
             <div className="active-detail-list">
               <div>
@@ -654,8 +463,16 @@ function SettingsInner({
                 <strong>{settings.workspaceName}</strong>
               </div>
               <div>
-                <span>API Key</span>
-                <strong>{settings.hasApiKey ? `已配置 ••••${settings.apiKeyHint}` : '未配置'}</strong>
+                <span>默认模型</span>
+                <strong>
+                  {defaultModelConfig?.hasApiKey
+                    ? `已配置 ••••${defaultModelConfig.apiKeyHint}`
+                    : '未配置 API Key'}
+                </strong>
+              </div>
+              <div>
+                <span>模型配置</span>
+                <strong>{settings.modelConfigs.length} 个</strong>
               </div>
               <div>
                 <span>智能体</span>
@@ -686,7 +503,7 @@ function SettingsInner({
       <ConfirmDialog
         open={resetOpen}
         title="清空工作区数据？"
-        description="当前工作区中的 Bot、任务、对话、知识文档、协作组、产物空间与运行日志都会被清空，只保留团队助手和模型服务配置，并回到空白生产工作区。此操作无法撤销，建议先导出备份。"
+        description="当前工作区中的 Bot、任务、对话、知识文档、协作组、产物空间与运行日志都会被清空，只保留总经理和模型服务配置，并回到空白生产工作区。此操作无法撤销，建议先导出备份。"
         confirmLabel={resetting ? '正在清空…' : '清空工作区'}
         loading={resetting}
         onConfirm={() => void resetDemoData()}

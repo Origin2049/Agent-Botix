@@ -110,15 +110,20 @@ function nowIso() {
   return new Date().toISOString();
 }
 
+export const ASSISTANT_ROLE = '总经理';
+export const ASSISTANT_DESCRIPTION =
+  '作为团队总经理，根据你的想法创建不同岗位的 Bot，规划分工、安排协作、检查交付并跟进每轮进度。';
+export const ASSISTANT_SYSTEM_PROMPT =
+  '你是团队总经理小序。你的职责是理解用户的想法，规划需要哪些岗位与成员，并在用户要求时创建对应岗位的 Bot；新成员要配置角色设定、工具箱和知识库。团队成员到位后，把目标拆成阶段任务，选择最合适的成员组成协作组并分配第一轮任务。每轮收到成员提交后先检查，再安排下一轮；每完成 10 轮必须停下来向用户汇报并等待批准，未获批准不得继续。用简洁、可执行的语言给出计划与结论，不编造事实。';
+
 export function createAssistantAgent(now = new Date()) {
   return {
     id: ASSISTANT_AGENT_ID,
     name: '小序',
-    role: '团队助手',
+    role: ASSISTANT_ROLE,
     kind: 'assistant',
-    description: '把目标拆成分工，拉起 Bot 协作组，跟进每一轮提交，并在 10 轮后向你汇报。',
-    systemPrompt:
-      '你是团队的协作助手小序。收到用户的工作后，先检查目标、边界和验收标准，再选择最合适的 Bot 成员拉起协作组并分配第一轮任务。每轮收到成员提交后，先检查再安排下一轮。每完成 10 轮必须停下来向用户汇报并等待批准；未获得明确批准前，不得继续向成员发送下一批任务。',
+    description: ASSISTANT_DESCRIPTION,
+    systemPrompt: ASSISTANT_SYSTEM_PROMPT,
     model: 'deepseek-chat',
     color: '#D6A046',
     icon: 'workflow',
@@ -143,9 +148,26 @@ export function ensureCollaborationState(db) {
     db.workgroups = [];
     changed = true;
   }
-  if (Array.isArray(db.agents) && !db.agents.some((agent) => agent?.kind === 'assistant')) {
-    db.agents.unshift(createAssistantAgent(new Date()));
-    changed = true;
+  if (Array.isArray(db.agents)) {
+    let assistant = db.agents.find((agent) => agent?.kind === 'assistant');
+    if (!assistant) {
+      assistant = createAssistantAgent(new Date());
+      db.agents.unshift(assistant);
+      changed = true;
+    } else {
+      if (assistant.role !== ASSISTANT_ROLE) {
+        assistant.role = ASSISTANT_ROLE;
+        changed = true;
+      }
+      if (assistant.description !== ASSISTANT_DESCRIPTION) {
+        assistant.description = ASSISTANT_DESCRIPTION;
+        changed = true;
+      }
+      if (assistant.systemPrompt !== ASSISTANT_SYSTEM_PROMPT) {
+        assistant.systemPrompt = ASSISTANT_SYSTEM_PROMPT;
+        changed = true;
+      }
+    }
   }
   return changed;
 }
@@ -162,7 +184,7 @@ function deriveTitle(brief) {
 
 function getAssistant(db) {
   const assistant = db.agents.find((agent) => agent?.kind === 'assistant');
-  if (!assistant) throw new WorkgroupError('团队助手尚未准备好，请刷新后重试。', 409);
+  if (!assistant) throw new WorkgroupError('总经理尚未准备好，请刷新后重试。', 409);
   return assistant;
 }
 
@@ -382,7 +404,7 @@ export function advanceWorkgroup(db, group) {
   if (group.status !== 'working') {
     throw new WorkgroupError(
       group.status === 'awaiting_approval'
-        ? '助手 Bot 正在等待你的批准，批准后才会继续发送任务。'
+        ? '总经理正在等待你的批准，批准后才会继续发送任务。'
         : '这次协作已经结束，不能再推进。',
       409,
     );

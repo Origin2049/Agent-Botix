@@ -29,7 +29,7 @@ const ctx = {
       listBundles: async () => [
         {
           name: 'agent-bot-workbench',
-          version: '1.5.0',
+          version: '1.6.0',
           description: 'Workbench bundle',
           enabled: true,
           installed: true,
@@ -243,6 +243,69 @@ console.log(
   artifact.name,
   contentResponse.status,
   (await contentResponse.text()).includes('验收完成'),
+);
+
+const modelState = (await json('GET', '/api/state')).payload;
+console.log(
+  'model configs initial',
+  modelState.settings.modelConfigs.length,
+  modelState.settings.modelConfigs[0]?.hasApiKey,
+  modelState.settings.defaultModelConfigId === modelState.settings.modelConfigs[0]?.id,
+);
+const secondModel = await json('POST', '/api/model-configs', {
+  name: '备用推理模型',
+  provider: 'deepseek',
+  baseUrl: 'https://example.invalid/v1',
+  model: 'deepseek-reasoner',
+  apiKey: 'test-key-not-real-123456',
+});
+const secondModelId = secondModel.payload.id;
+const maskedModelPayload = JSON.stringify(secondModel.payload);
+console.log(
+  'model config create',
+  secondModel.status,
+  secondModel.payload.settings.modelConfigs.length,
+  secondModel.payload.settings.modelConfigs.find((config) => config.id === secondModelId)?.hasApiKey,
+  secondModel.payload.settings.modelConfigs.find((config) => config.id === secondModelId)?.apiKeyHint,
+  'raw key leaked=' + maskedModelPayload.includes('test-key-not-real-123456'),
+);
+const defaultValue = await json('POST', `/api/model-configs/${secondModelId}/default`);
+console.log(
+  'model config default',
+  defaultValue.status,
+  defaultValue.payload.settings.defaultModelConfigId === secondModelId,
+);
+const assignedModel = await json('PUT', `/api/agents/${agentId}`, { modelConfigId: secondModelId });
+const assignedAgent = assignedModel.payload.agents.find((agent) => agent.id === agentId);
+console.log(
+  'agent dedicated model',
+  assignedModel.status,
+  assignedAgent.modelConfigId === secondModelId,
+  assignedAgent.model,
+);
+
+const assistantSession = await json('POST', '/api/sessions', { agentId: 'agent-assistant' });
+const assistantSessionId = assistantSession.payload.id;
+const managerChat = await fetch(`${base}/api/chat`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({
+    sessionId: assistantSessionId,
+    agentId: 'agent-assistant',
+    content: '帮我创建一个视觉设计师 Bot',
+  }),
+});
+const managerText = await managerChat.text();
+const managerState = (await json('GET', '/api/state')).payload;
+const designer = managerState.agents.find((agent) => agent.role === '视觉设计师');
+console.log(
+  'general manager chat creation',
+  managerChat.status,
+  managerText.includes('已按照你的想法完成团队组建'),
+  designer?.name,
+  designer?.tools.length,
+  designer?.knowledgeIds.length,
+  managerState.documents.length,
 );
 
 await new Promise((resolve) => server.close(resolve));

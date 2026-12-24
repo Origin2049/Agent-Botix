@@ -218,6 +218,22 @@ export const api = {
 
   updateSettings: (data: Record<string, unknown>) =>
     request<StateResponse>('/api/settings', { method: 'PUT', body: JSON.stringify(data) }),
+  createModelConfig: (data: Record<string, unknown>) =>
+    request<StateResponse & { id: string }>('/api/model-configs', jsonBody(data)),
+  updateModelConfig: (id: string, data: Record<string, unknown>) =>
+    request<StateResponse>(`/api/model-configs/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  setDefaultModelConfig: (id: string) =>
+    request<StateResponse>(`/api/model-configs/${encodeURIComponent(id)}/default`, { method: 'POST' }),
+  deleteModelConfig: (id: string) =>
+    request<StateResponse>(`/api/model-configs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  testModelConfig: (data: Record<string, unknown>) =>
+    request<{ ok: boolean; demo: boolean; latency: number; message: string }>(
+      '/api/model-configs/test',
+      jsonBody(data),
+    ),
   testSettings: (data: Record<string, unknown>) =>
     request<{ ok: boolean; demo: boolean; latency: number; message: string }>(
       '/api/settings/test',
