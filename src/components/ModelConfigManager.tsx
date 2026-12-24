@@ -361,7 +361,7 @@ const MODALITY_STARTERS: Record<ModelModality, Pick<ModelFormState, 'provider' |
           </span>
           <div>
             <h2>模型服务</h2>
-            <p>文本、图片、视频模型分开管理，每种类型都有自己的默认配置。Bot 对话使用文本模型，也可以分别指定图片 / 视频专属模型。</p>
+            <p>文本、图片、视频模型分开管理。Bot 默认只使用文本模型；只有在 Bot 配置中手动开启图片 / 视频模型路径后，它才可以使用对应的多模态模型。</p>
           </div>
         </header>
 
@@ -495,10 +495,11 @@ const MODALITY_STARTERS: Record<ModelModality, Pick<ModelFormState, 'provider' |
             <ShieldCheck size={21} />
           </span>
           <div>
-            <strong>按类型设置默认，按 Bot 指定专属模型</strong>
+            <strong>默认只开文本路径，多模型按 Bot 手动开启</strong>
             <p>
-              文本模型用于对话与推理，图片模型与视频模型分别走自己的生成接口。每种模型类型独立保存默认配置；
-              Bot 配置里可以分别为它选择文本、图片和视频的专属模型。API Key 仅保存在本机数据文件，前端只显示末尾四位。
+              文本模型用于对话与推理；图片模型和视频模型分别走自己的生成接口。每种类型可以保存一个默认项，方便在 Bot 配置里开启时选用，
+              但默认项不会自动下发给 Bot。只有到「团队创建 → 配置」为该 Bot 选中图片 / 视频模型，才会开启对应能力。
+              API Key 仅保存在本机数据文件，前端只显示末尾四位。
             </p>
           </div>
         </div>
@@ -508,7 +509,7 @@ const MODALITY_STARTERS: Record<ModelModality, Pick<ModelFormState, 'provider' |
         open={editorOpen}
         onClose={closeEditor}
         title={editing ? '编辑模型配置' : '添加模型配置'}
-        subtitle="按模型类型选择对应接口：文本走 Chat Completions、图片走 Images、视频走 Videos。每种类型有独立的默认配置。"
+        subtitle="按模型类型选择对应接口：文本走 Chat Completions、图片走 Images、视频走 Videos。每种类型可设默认项；Bot 的图片 / 视频路径仍需在 Bot 配置里单独开启。"
         width="lg"
         footer={
           <div className="drawer-footer-row">

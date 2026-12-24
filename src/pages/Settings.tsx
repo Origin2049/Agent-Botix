@@ -291,7 +291,7 @@ function SettingsInner({
     const payload = {
       exportedAt: new Date().toISOString(),
       application: 'Agent Bot Workbench',
-      version: '1.8.0',
+      version: '1.8.1',
       state,
     };
     downloadTextFile(`agent-bot-workspace-${localDateKey()}.json`, JSON.stringify(payload, null, 2));
@@ -429,7 +429,7 @@ function SettingsInner({
 
           <div className="settings-version-row">
             <span>Agent Bot Workbench</span>
-            <span>v1.8.0</span>
+            <span>v1.8.1</span>
             <span>本地优先 · 数据由你掌控</span>
           </div>
         </div>

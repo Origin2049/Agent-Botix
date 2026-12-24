@@ -146,12 +146,16 @@ export function BattleDashboardPage() {
         : modality === 'image'
           ? agent.imageModelConfigId
           : agent.videoModelConfigId;
+    const bound = settings.modelConfigs.find(
+      (config) => config.id === boundId && (config.modality || 'text') === modality,
+    );
+    if (bound) return bound;
+    if (modality !== 'text') return null;
     return (
-      settings.modelConfigs.find((config) => config.id === boundId) ||
       settings.modelConfigs.find(
-        (config) => config.id === settings.defaultModelConfigIds?.[modality],
+        (config) => config.id === (settings.defaultModelConfigIds?.text || settings.defaultModelConfigId),
       ) ||
-      settings.modelConfigs.find((config) => (config.modality || 'text') === modality) ||
+      settings.modelConfigs.find((config) => (config.modality || 'text') === 'text') ||
       null
     );
   };
@@ -379,7 +383,7 @@ export function BattleDashboardPage() {
                   </div>
 
                   <div className="battle-bot-foot">
-                    <div className="battle-model-loadout" aria-label="可用模型">
+                    <div className="battle-model-loadout" aria-label="已启用模型">
                       {(['text', 'image', 'video'] as const).map((modality) => {
                         const config = resolveModelForAgent(agent, modality);
                         if (!config) return null;

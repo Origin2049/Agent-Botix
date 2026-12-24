@@ -30,7 +30,7 @@ const ctx = {
       listBundles: async () => [
         {
           name: 'agent-bot-workbench',
-          version: '1.8.0',
+          version: '1.8.1',
           description: 'Workbench bundle',
           enabled: true,
           installed: true,
@@ -130,6 +130,11 @@ const agentId = agentResponse.payload.id;
 const createdAgent = agentResponse.payload.agents.find((agent) => agent.id === agentId);
 console.log('agent created', agentResponse.status, createdAgent?.name, createdAgent?.knowledgeIds.length);
 if (agentResponse.status !== 200 || !createdAgent) throw new Error('Could not create configured agent.');
+console.log(
+  'agent text only by default',
+  Boolean(createdAgent.imageModelConfigId) === false,
+  Boolean(createdAgent.videoModelConfigId) === false,
+);
 
 await json('PUT', '/api/settings', { demoMode: true });
 const sessionResponse = await json('POST', '/api/sessions', { agentId });
@@ -438,8 +443,8 @@ console.log(
   managerState.documents.length,
 );
 console.log(
-  'manager role model bindings',
-  designer?.imageModelConfigId === imageModelId,
+  'manager Bot defaults to text only',
+  Boolean(designer?.imageModelConfigId) === false,
   Boolean(designer?.videoModelConfigId) === false,
 );
 const shortDramaCommand = parseManagerCommand('帮我组建一个短剧生成团队，每个Bot要有责任分工');

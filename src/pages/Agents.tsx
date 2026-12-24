@@ -275,15 +275,6 @@ export function AgentsPage() {
     ) ||
     textModelConfigs[0] ||
     null;
-  const defaultImageModelConfig =
-    imageModelConfigs.find((config) => config.id === settings.defaultModelConfigIds?.image) ||
-    imageModelConfigs[0] ||
-    null;
-  const defaultVideoModelConfig =
-    videoModelConfigs.find((config) => config.id === settings.defaultModelConfigIds?.video) ||
-    videoModelConfigs[0] ||
-    null;
-
   return (
     <div className="page agents-page">
       <PageHeader
@@ -697,7 +688,7 @@ export function AgentsPage() {
               <div className="form-grid-2 agent-media-models">
                 <label className="field">
                   <span className="field-label">
-                    图片模型 <small>可选 · 图片生成</small>
+                    图片模型 <small>按需开启 · 默认关闭</small>
                   </span>
                   <span className="select-wrap">
                     <select
@@ -705,11 +696,7 @@ export function AgentsPage() {
                       onChange={(event) => updateForm('imageModelConfigId', event.target.value)}
                       disabled={imageModelConfigs.length === 0}
                     >
-                      <option value="">
-                        {defaultImageModelConfig
-                          ? `跟随默认 · ${defaultImageModelConfig.name}`
-                          : '跟随默认图片模型（尚未配置）'}
-                      </option>
+                      <option value="">未开启 · 仅使用文本模型</option>
                       {imageModelConfigs.map((config) => (
                         <option key={config.id} value={config.id}>
                           {config.name}
@@ -719,11 +706,17 @@ export function AgentsPage() {
                     </select>
                     <ChevronDown size={15} />
                   </span>
-                  <span className="field-help">留空则跟随默认图片模型；可在设置 → 模型服务中配置图片模型。</span>
+                  <span className="field-help">
+                    {imageModelConfigs.length === 0
+                      ? '尚未配置图片模型，请先到「设置 → 模型服务」添加。'
+                      : form.imageModelConfigId
+                        ? '图片模型路径已开启：这个 Bot 可以用它生成图片，也能用文本模型写提示词。'
+                        : '默认关闭。只有在这里选中图片模型后，这个 Bot 才获得图片生成能力。'}
+                  </span>
                 </label>
                 <label className="field">
                   <span className="field-label">
-                    视频模型 <small>可选 · 视频生成</small>
+                    视频模型 <small>按需开启 · 默认关闭</small>
                   </span>
                   <span className="select-wrap">
                     <select
@@ -731,11 +724,7 @@ export function AgentsPage() {
                       onChange={(event) => updateForm('videoModelConfigId', event.target.value)}
                       disabled={videoModelConfigs.length === 0}
                     >
-                      <option value="">
-                        {defaultVideoModelConfig
-                          ? `跟随默认 · ${defaultVideoModelConfig.name}`
-                          : '跟随默认视频模型（尚未配置）'}
-                      </option>
+                      <option value="">未开启 · 仅使用文本模型</option>
                       {videoModelConfigs.map((config) => (
                         <option key={config.id} value={config.id}>
                           {config.name}
@@ -745,7 +734,13 @@ export function AgentsPage() {
                     </select>
                     <ChevronDown size={15} />
                   </span>
-                  <span className="field-help">留空则跟随默认视频模型；仅影响图片 / 视频生成，不影响当前文本对话。</span>
+                  <span className="field-help">
+                    {videoModelConfigs.length === 0
+                      ? '尚未配置视频模型，请先到「设置 → 模型服务」添加。'
+                      : form.videoModelConfigId
+                        ? '视频模型路径已开启：这个 Bot 可以用它生成视频，也能用文本模型写提示词。'
+                        : '默认关闭。只有在这里选中视频模型后，这个 Bot 才获得视频生成能力。'}
+                  </span>
                 </label>
               </div>
             </div>

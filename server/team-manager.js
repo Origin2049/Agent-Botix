@@ -256,9 +256,6 @@ function uniqueAgentName(db, requested, role) {
   return `${base} ${crypto.randomUUID().slice(0, 4)}`;
 }
 
-const IMAGE_ROLE_RE = /图片|图像|视觉|设计|分镜|画师|插画|海报|封面|摄影|美术|生图|绘图|文生图|导演/;
-const VIDEO_ROLE_RE = /视频|影片|短片|短剧|影视|动画|剪辑|导演|摄像|运镜|文生视频/;
-
 function pickModelForModality(db, request, modality) {
   const configs = (db.settings.modelConfigs || []).filter(
     (config) => modelModalityOf(config) === modality,
@@ -270,18 +267,11 @@ function pickModelForModality(db, request, modality) {
   return getDefaultModelConfig(db.settings, modality);
 }
 
-function pickModelBindings(db, role, request) {
+function pickModelBindings(db, request) {
   const text = pickModelForModality(db, request, 'text');
-  const image = pickModelForModality(db, request, 'image');
-  const video = pickModelForModality(db, request, 'video');
-  const wantsAll = /(?:三个模型|三模型|三套模型|全套模型|全部模型|所有模型)/.test(request);
-  const needsImage = wantsAll || IMAGE_ROLE_RE.test(role);
-  const needsVideo = wantsAll || VIDEO_ROLE_RE.test(role);
   const defaultText = getDefaultModelConfig(db.settings, 'text');
   return {
     text,
-    image: needsImage ? image : null,
-    video: needsVideo ? video : null,
     modelConfigId: text && text.id !== defaultText?.id ? text.id : undefined,
   };
 }
@@ -325,7 +315,7 @@ export function maybeHandleManagerCommand(db, assistant, content) {
     const pluginIds = pluginsForRole(db, role, content);
     const knowledge = knowledgeForRole(db, role, sourceDocuments);
     if (knowledge.created) createdDocuments.push(knowledge.created);
-    const models = pickModelBindings(db, role, content);
+    const models = pickModelBindings(db, content);
     const timestamp = nowIso();
     const agent = {
       id: `agent-${crypto.randomUUID().slice(0, 8)}`,
@@ -339,8 +329,6 @@ export function maybeHandleManagerCommand(db, assistant, content) {
         `用户的原始要求：${content}`,
       model: models.text?.model || db.settings.model || '',
       ...(models.modelConfigId ? { modelConfigId: models.modelConfigId } : {}),
-      ...(models.image ? { imageModelConfigId: models.image.id } : {}),
-      ...(models.video ? { videoModelConfigId: models.video.id } : {}),
       color: style.color,
       icon: style.icon,
       status: 'online',
@@ -381,8 +369,6 @@ export function maybeHandleManagerCommand(db, assistant, content) {
     lines.push(`  - 知识库：${item.knowledgeTitles.join('、') || '已配置'}`);
     const modelParts = [
       item.models?.text ? `文本「${item.models.text.name}」` : '',
-      item.models?.image ? `图片「${item.models.image.name}」` : '',
-      item.models?.video ? `视频「${item.models.video.name}」` : '',
     ].filter(Boolean);
     if (modelParts.length) lines.push(`  - 模型：${modelParts.join(' · ')}`);
   }
@@ -394,7 +380,7 @@ export function maybeHandleManagerCommand(db, assistant, content) {
   }
   lines.push(
     '',
-    '每位新成员都已完成角色设定、工具箱配置和知识库配置，可以开始工作。你可以继续给我目标，让我安排分工和协作；也可以到「团队创建」查看和调整他们的模型与配置。',
+    '每位新成员都已完成角色设定、工具箱配置和知识库配置，可以开始工作。新成员默认只启用文本模型；如果某个岗位需要图片或视频模型，请到「团队创建 → 配置」中为它单独开启图片 / 视频模型路径。你可以继续给我目标，让我安排分工和协作。',
   );
   return { reply: lines.join('\n'), created, skipped, createdDocuments };
 }

@@ -104,7 +104,10 @@ export function resolveModelConfigForAgent(settings, agent, modality = 'text') {
         : agent?.videoModelConfigId;
   const bound = getModelConfig(settings, boundId);
   if (bound && modelModalityOf(bound) === target) return bound;
-  return getDefaultModelConfig(settings, target);
+  // Text has a workspace default. Image and video are opt-in capabilities:
+  // a Bot only receives them after one of these paths was explicitly enabled
+  // in its own configuration.
+  return target === 'text' ? getDefaultModelConfig(settings, target) : null;
 }
 
 function reconcileDefaultModelConfigIds(settings) {
