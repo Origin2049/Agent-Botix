@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { addArtifact, createArtifactSpace } from './artifacts.js';
 
 export const WORKGROUP_BATCH_SIZE = 10;
 export const ASSISTANT_AGENT_ID = 'agent-assistant';
@@ -108,6 +109,83 @@ function makeId(prefix) {
 
 function nowIso() {
   return new Date().toISOString();
+}
+
+function artifactNamePart(value) {
+  return compactText(value).replace(/[\\/:*?"<>|]/g, '_').slice(0, 60) || '未命名';
+}
+
+function addWorkgroupArtifact(db, space, dataDir, { fileName, content, description, agentId, workgroupId }) {
+  if (!space || !dataDir) return null;
+  try {
+    return addArtifact(
+      db,
+      space.id,
+      {
+        fileName,
+        data: Buffer.from(content, 'utf8').toString('base64'),
+        description,
+        createdByAgentId: agentId,
+        workgroupId,
+        source: 'workgroup',
+      },
+      dataDir,
+    );
+  } catch (error) {
+    console.error('[workgroup artifact]', error);
+    return null;
+  }
+}
+
+function ensureWorkgroupArtifactSpace(db, group, dataDir) {
+  let space = group.artifactSpaceId
+    ? (db.artifactSpaces || []).find((item) => item.id === group.artifactSpaceId)
+    : null;
+  if (!space) {
+    space = (db.artifactSpaces || []).find((item) => item.workgroupId === group.id) || null;
+  }
+  if (!space) {
+    space = createArtifactSpace(db, {
+      name: group.title,
+      description: `由总经理小序为协作项目「${group.title}」自动创建。工作目标：${group.brief}`,
+    });
+    space.workgroupId = group.id;
+  }
+  group.artifactSpaceId = space.id;
+  if (dataDir && !space.artifacts.some((artifact) => artifact.fileName === '00-项目简报.md')) {
+    const memberLines = group.memberIds
+      .map((id) => {
+        const agent = db.agents.find((item) => item.id === id);
+        return `- ${agent?.name || '成员'} · ${agent?.role || '团队成员'}`;
+      })
+      .join('\n');
+    addWorkgroupArtifact(db, space, dataDir, {
+      fileName: '00-项目简报.md',
+      description: `协作项目《${group.title}》启动简报。`,
+      agentId: group.assistantId,
+      workgroupId: group.id,
+      content: [
+        `# ${group.title}`,
+        '',
+        '## 工作目标',
+        '',
+        group.brief,
+        '',
+        '## 团队分工',
+        '',
+        memberLines || '- 待分配',
+        '',
+        '## 协作规则',
+        '',
+        '- 每轮由成员提交阶段成果，总经理检查后安排下一轮。',
+        '- 每完成 10 轮停下汇报，获得明确批准后才继续下一批。',
+        '- 每轮提交会自动归档为本项目产物；负责人可将新增文件补充到此产物空间。',
+        '',
+        '> 本文件由总经理小序在拉起协作组时自动生成。项目空间与作品记录由团队协作自动维护。',
+      ].join('\n'),
+    });
+  }
+  return space;
 }
 
 export const ASSISTANT_ROLE = '总经理';
@@ -354,7 +432,7 @@ function reportMessage(report) {
   );
 }
 
-export function createWorkgroup(db, { brief, title } = {}) {
+export function createWorkgroup(db, { brief, title, dataDir } = {}) {
   ensureCollaborationState(db);
   const cleanBrief = compactText(brief);
   if (cleanBrief.length < 8) {
@@ -397,10 +475,11 @@ export function createWorkgroup(db, { brief, title } = {}) {
   createRound(group, db, 1);
   group.updatedAt = nowIso();
   db.workgroups.unshift(group);
+  ensureWorkgroupArtifactSpace(db, group, dataDir);
   return group;
 }
 
-export function advanceWorkgroup(db, group) {
+export function advanceWorkgroup(db, group, dataDir) {
   if (group.status !== 'working') {
     throw new WorkgroupError(
       group.status === 'awaiting_approval'
@@ -414,6 +493,7 @@ export function advanceWorkgroup(db, group) {
   if (round.completedAt) throw new WorkgroupError('本轮已提交，正在等待助手检查。', 409);
   const timestamp = nowIso();
   const assistant = getAssistant(db);
+  const projectSpace = ensureWorkgroupArtifactSpace(db, group, dataDir);
   for (const assignment of round.assignments) {
     const agent = db.agents.find((item) => item.id === assignment.agentId);
     if (!agent) continue;
@@ -426,6 +506,33 @@ export function advanceWorkgroup(db, group) {
       kind: 'submission',
       round: round.number,
       createdAt: timestamp,
+    });
+  }
+  for (const assignment of round.assignments) {
+    const agent = db.agents.find((item) => item.id === assignment.agentId);
+    if (!agent) continue;
+    const stage = STAGES[(round.indexInBatch - 1) % STAGES.length];
+    addWorkgroupArtifact(db, projectSpace, dataDir, {
+      fileName: `第${String(round.number).padStart(2, '0')}轮-${stage.short}-${artifactNamePart(agent.name)}.md`,
+      description: `《${group.title}》第 ${round.number} 轮 · ${stage.name} · ${agent.name}（${agent.role}）的交付物。`,
+      agentId: agent.id,
+      workgroupId: group.id,
+      content: [
+        `# ${group.title} · 第 ${round.number} 轮阶段成果`,
+        '',
+        `- 阶段：${stage.name}`,
+        `- 负责人：${agent.name}（${agent.role}）`,
+        `- 批次：第 ${round.batch} 批 · 本批第 ${round.indexInBatch} 轮`,
+        `- 提交时间：${timestamp}`,
+        '',
+        '## 本轮提交',
+        '',
+        assignment.submission || '',
+        '',
+        '## 检查依据',
+        '',
+        stage.evidence,
+      ].join('\n'),
     });
   }
   round.completedAt = timestamp;
@@ -480,7 +587,7 @@ export function approveWorkgroup(db, group) {
   return group;
 }
 
-export function finishWorkgroup(db, group) {
+export function finishWorkgroup(db, group, dataDir) {
   if (group.status === 'completed') return group;
   const timestamp = nowIso();
   const assistant = getAssistant(db);
@@ -492,6 +599,45 @@ export function finishWorkgroup(db, group) {
     kind: 'status',
     createdAt: timestamp,
   });
+  const projectSpace = ensureWorkgroupArtifactSpace(db, group, dataDir);
+  if (projectSpace && dataDir && !projectSpace.artifacts.some((artifact) => artifact.fileName === '99-项目交付总结.md')) {
+    const members = group.memberIds
+      .map((id) => db.agents.find((agent) => agent.id === id))
+      .filter(Boolean)
+      .map((agent) => `- ${agent.name} · ${agent.role}`)
+      .join('\n');
+    const reportLines = group.reports
+      .map((report) => `### ${report.title}\n\n${report.summary}`)
+      .join('\n\n');
+    addWorkgroupArtifact(db, projectSpace, dataDir, {
+      fileName: '99-项目交付总结.md',
+      description: `协作项目《${group.title}》的最终交付总结。`,
+      agentId: group.assistantId,
+      workgroupId: group.id,
+      content: [
+        `# ${group.title} · 项目交付总结`,
+        '',
+        '## 工作目标',
+        '',
+        group.brief,
+        '',
+        `## 协作结果`,
+        '',
+        `- 共完成 ${group.totalRounds} 轮协作，批准 ${group.batchesApproved} 个批次。`,
+        `- 最终状态：${group.status === 'completed' ? '已结束' : group.status}。`,
+        '',
+        '## 团队成员',
+        '',
+        members || '- 待补充',
+        '',
+        '## 阶段汇报',
+        '',
+        reportLines || '暂无批次汇报，全部阶段成果已逐轮归档到本项目产物空间。',
+        '',
+        '> 本总结由总经理小序在结束协作时自动生成，完整过程记录保留在协作组中。',
+      ].join('\n'),
+    });
+  }
   group.updatedAt = nowIso();
   return group;
 }

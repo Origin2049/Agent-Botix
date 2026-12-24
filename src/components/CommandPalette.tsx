@@ -58,7 +58,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const items = useMemo<PaletteItem[]>(() => {
     const go = (to: string) => () => navigate(to);
     const navigation: PaletteItem[] = [
-      { id: 'nav-overview', label: '概览', hint: '查看运行脉搏与任务聚焦', group: '前往', icon: LayoutDashboard, run: go('/'), keywords: 'dashboard 首页' },
+      { id: 'nav-overview', label: '作战大屏', hint: '查看 Bot 在办工作、分工与项目作品', group: '前往', icon: LayoutDashboard, run: go('/'), keywords: 'dashboard 首页 概览 大屏 作战' },
       { id: 'nav-agents', label: '团队创建', hint: '组建团队，配置 Bot 成员的角色与准则', group: '前往', icon: Bot, run: go('/agents'), keywords: 'agents team bot 智能体' },
       { id: 'nav-chat', label: '对话测试', hint: '与智能体开始一段新对话', group: '前往', icon: MessagesSquare, run: go('/chat'), keywords: 'chat 对话' },
       { id: 'nav-tasks', label: '任务中心', hint: '查看与推进任务看板', group: '前往', icon: ListTodo, run: go('/tasks'), keywords: 'tasks 看板' },

@@ -7,7 +7,7 @@ import { ArtifactSpaceDetailPage } from './pages/ArtifactSpaceDetail';
 import { ArtifactsPage } from './pages/Artifacts';
 import { KnowledgePage } from './pages/Knowledge';
 import { LogsPage } from './pages/Logs';
-import { OverviewPage } from './pages/Overview';
+import { BattleDashboardPage } from './pages/BattleDashboard';
 import { PluginsPage } from './pages/Plugins';
 import { SettingsPage } from './pages/Settings';
 import { TasksPage } from './pages/Tasks';
@@ -26,7 +26,7 @@ function NotFoundPage() {
       <p>你访问的页面不存在，可能是链接写错了，或者它已经搬到了别处。</p>
       <Link to="/" className="btn btn-primary">
         <ArrowLeft size={16} />
-        回到工作台概览
+        回到作战大屏
       </Link>
     </div>
   );
@@ -36,7 +36,7 @@ export function AppRoutes() {
   return (
     <Routes>
       <Route element={<Layout />}>
-        <Route index element={<OverviewPage />} />
+        <Route index element={<BattleDashboardPage />} />
         <Route path="agents" element={<AgentsPage />} />
         <Route path="chat" element={<ChatPage />} />
         <Route path="tasks" element={<TasksPage />} />

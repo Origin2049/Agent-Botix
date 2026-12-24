@@ -170,6 +170,7 @@ export interface WorkGroup {
   batchesApproved: number;
   createdAt: string;
   updatedAt: string;
+  artifactSpaceId?: string;
   rounds: WorkgroupRound[];
   messages: WorkgroupMessage[];
   reports: WorkgroupReport[];
@@ -187,6 +188,9 @@ export interface ArtifactItem {
   size: number;
   diskName?: string;
   description?: string;
+  createdByAgentId?: string;
+  workgroupId?: string;
+  source?: 'manual' | 'workgroup';
   createdAt: string;
   updatedAt: string;
 }
@@ -198,6 +202,7 @@ export interface ArtifactSpace {
   createdAt: string;
   updatedAt: string;
   artifacts: ArtifactItem[];
+  workgroupId?: string;
 }
 
 export type LogLevel = 'info' | 'success' | 'warn' | 'error';

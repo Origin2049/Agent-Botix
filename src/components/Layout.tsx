@@ -66,7 +66,7 @@ export function Layout() {
   useEffect(() => {
     if (isEmbedded()) return;
     const labels: Array<[string, string]> = [
-      ['/', '概览'],
+      ['/', '作战大屏'],
       ['/agents', '团队创建'],
       ['/chat', '对话测试'],
       ['/tasks', '任务中心'],

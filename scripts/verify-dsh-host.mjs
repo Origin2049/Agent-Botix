@@ -6,6 +6,7 @@ import JSZip from 'jszip';
 import { apply, API_PREFIX } from '../dsh/host.js';
 import { buildCapabilityPromptSection } from '../server/capabilities.js';
 import { buildMessages } from '../server/provider.js';
+import { parseManagerCommand } from '../server/team-manager.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-bot-dsh-host-'));
 let route;
@@ -29,7 +30,7 @@ const ctx = {
       listBundles: async () => [
         {
           name: 'agent-bot-workbench',
-          version: '1.7.0',
+          version: '1.8.0',
           description: 'Workbench bundle',
           enabled: true,
           installed: true,
@@ -158,6 +159,20 @@ for (let round = 0; round < 10; round += 1) {
 }
 const waitingState = (await json('GET', '/api/state')).payload;
 let waitingGroup = waitingState.workgroups.find((group) => group.id === groupId);
+const autoProjectSpace = waitingState.artifactSpaces.find(
+  (space) => space.id === waitingGroup.artifactSpaceId,
+);
+const autoRoundArtifacts =
+  autoProjectSpace?.artifacts.filter(
+    (artifact) => artifact.source === 'workgroup' && artifact.createdByAgentId === agentId,
+  ) || [];
+console.log(
+  'workgroup auto project artifacts',
+  Boolean(waitingGroup.artifactSpaceId),
+  autoProjectSpace?.name === '协作流程测试',
+  autoRoundArtifacts.length,
+  autoProjectSpace?.artifacts.some((artifact) => artifact.fileName === '00-项目简报.md'),
+);
 const blocked = await fetch(`${base}/api/workgroups/${groupId}/advance`, { method: 'POST' });
 console.log(
   'workgroup gate',
@@ -175,6 +190,17 @@ console.log(
   waitingGroup.roundInBatch,
   waitingGroup.batchesApproved,
   waitingGroup.rounds.at(-1).batch,
+);
+const finished = await json('POST', `/api/workgroups/${groupId}/complete`, {});
+const finishedGroup = finished.payload.workgroups.find((group) => group.id === groupId);
+const finishedSpace = finished.payload.artifactSpaces.find(
+  (space) => space.id === finishedGroup.artifactSpaceId,
+);
+console.log(
+  'workgroup delivery archive',
+  finished.status,
+  finishedGroup.status,
+  finishedSpace?.artifacts.some((artifact) => artifact.fileName === '99-项目交付总结.md'),
 );
 
 const capabilityZip = new JSZip();
@@ -410,6 +436,16 @@ console.log(
   designer?.tools.length,
   designer?.knowledgeIds.length,
   managerState.documents.length,
+);
+console.log(
+  'manager role model bindings',
+  designer?.imageModelConfigId === imageModelId,
+  Boolean(designer?.videoModelConfigId) === false,
+);
+const shortDramaCommand = parseManagerCommand('帮我组建一个短剧生成团队，每个Bot要有责任分工');
+console.log(
+  'short drama team template',
+  shortDramaCommand?.roles.join('、') === '制片助理、脚本编剧、分镜设计师、图片生成师、视频生成师',
 );
 
 await new Promise((resolve) => server.close(resolve));

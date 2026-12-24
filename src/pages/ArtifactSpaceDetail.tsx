@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   CircleAlert,
@@ -50,6 +50,8 @@ function isTextArtifact(artifact: ArtifactItem) {
 
 export function ArtifactSpaceDetailPage() {
   const { spaceId } = useParams();
+  const [searchParams] = useSearchParams();
+  const focusArtifactId = searchParams.get('artifact');
   const { state, applyState } = useApp();
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -68,8 +70,10 @@ export function ArtifactSpaceDetailPage() {
   const [deleteSpaceOpen, setDeleteSpaceOpen] = useState(false);
   const [deletingSpace, setDeletingSpace] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const handledFocusRef = useRef<string | null>(null);
 
   const space = state?.artifactSpaces.find((item) => item.id === spaceId) || null;
+  const agentById = new Map((state?.agents || []).map((agent) => [agent.id, agent]));
   const manifest = useMemo(() => space?.artifacts || [], [space]);
   const counts = useMemo(() => {
     const next: Record<ArtifactFilter, number> = { all: manifest.length, document: 0, code: 0, image: 0, video: 0 };
@@ -95,7 +99,16 @@ export function ArtifactSpaceDetailPage() {
     setUploadFiles([]);
     setUploadError('');
     setRemoveTarget(null);
+    handledFocusRef.current = null;
   }, [spaceId]);
+
+  useEffect(() => {
+    if (!focusArtifactId || handledFocusRef.current === focusArtifactId) return;
+    const target = manifest.find((item) => item.id === focusArtifactId);
+    if (!target) return;
+    handledFocusRef.current = focusArtifactId;
+    setSelected(target);
+  }, [focusArtifactId, manifest]);
 
   useEffect(() => {
     if (!selected) {
@@ -373,6 +386,7 @@ export function ArtifactSpaceDetailPage() {
         <div className="artifact-grid">
           {visibleArtifacts.map((item) => {
             const Icon = ARTIFACT_TYPE_ICONS[item.type];
+            const creator = item.createdByAgentId ? agentById.get(item.createdByAgentId) : null;
             return (
               <button
                 key={item.id}
@@ -400,6 +414,7 @@ export function ArtifactSpaceDetailPage() {
                   <span className="artifact-card-type">{ARTIFACT_TYPE_LABELS[item.type]}</span>
                   <strong>{item.name}</strong>
                   <small>
+                    {creator ? `${creator.name} · ` : ''}
                     {formatArtifactSize(item.size)} · {relativeTime(item.createdAt)}
                   </small>
                 </span>
@@ -545,6 +560,13 @@ export function ArtifactSpaceDetailPage() {
               <span>{selected.fileName}</span>
               <span>{selected.mime}</span>
             </div>
+            {selected.createdByAgentId && (
+              <div className="artifact-preview-origin">
+                <span />
+                {agentById.get(selected.createdByAgentId)?.name || '团队成员'}
+                {selected.source === 'workgroup' ? ' 在协作项目中自动提交的作品' : ' 的专属产物'}
+              </div>
+            )}
             {selected.type === 'image' ? (
               <img className="artifact-preview-image" src={artifactFileUrl(selected.id)} alt={selected.name} />
             ) : selected.type === 'video' ? (

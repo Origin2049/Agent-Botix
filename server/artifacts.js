@@ -160,7 +160,12 @@ function decodeArtifactData(data) {
   return buffer;
 }
 
-export function addArtifact(db, spaceId, { fileName, data, description } = {}, dataDir) {
+export function addArtifact(
+  db,
+  spaceId,
+  { fileName, data, description, createdByAgentId, workgroupId, source } = {},
+  dataDir,
+) {
   ensureArtifactState(db);
   const space = db.artifactSpaces.find((item) => item.id === spaceId);
   if (!space) throw new ArtifactError('没有找到这个产物空间。', 404);
@@ -190,6 +195,9 @@ export function addArtifact(db, spaceId, { fileName, data, description } = {}, d
     size: buffer.length,
     diskName,
     ...(cleanText(description, 300) ? { description: cleanText(description, 300) } : {}),
+    ...(createdByAgentId ? { createdByAgentId: String(createdByAgentId) } : {}),
+    ...(workgroupId ? { workgroupId: String(workgroupId) } : {}),
+    ...(source === 'workgroup' ? { source: 'workgroup' } : source === 'manual' ? { source: 'manual' } : {}),
     createdAt: timestamp,
     updatedAt: timestamp,
   };

@@ -637,6 +637,9 @@ app.delete('/api/artifact-spaces/:id', (req, res) => {
   if (!space) return fail(res, 404, '没有找到这个产物空间。');
   try {
     const removed = deleteArtifactSpace(db, space.id, getStorageInfo().dataDir);
+    for (const group of db.workgroups || []) {
+      if (group.artifactSpaceId === removed.id) delete group.artifactSpaceId;
+    }
     addLog('info', '产物空间', `已删除产物空间「${removed.name}」及其中的 ${removed.artifacts.length} 个产物。`);
     saveDb();
     replyState(res);
@@ -826,6 +829,7 @@ app.post('/api/workgroups', (req, res) => {
     const group = createWorkgroup(db, {
       brief: body.brief,
       title: cleanText(body.title, 60),
+      dataDir: getStorageInfo().dataDir,
     });
     const assistant = db.agents.find((agent) => agent.id === group.assistantId);
     const memberNames = group.memberIds
@@ -835,7 +839,7 @@ app.post('/api/workgroups', (req, res) => {
     addLog(
       'info',
       '团队协作',
-      `助手「${assistant?.name || '小序'}」已检查工作并拉起协作组《${group.title}》，成员：${memberNames}。`,
+      `助手「${assistant?.name || '小序'}」已检查工作并拉起协作组《${group.title}》，成员：${memberNames}。已自动建立项目产物空间，后续成员提交会归档为项目作品。`,
       { agentId: group.assistantId, duration: 0.8 },
     );
     saveDb();
@@ -850,7 +854,17 @@ app.post('/api/workgroups/:id/advance', (req, res) => {
   const group = db.workgroups.find((item) => item.id === req.params.id);
   if (!group) return fail(res, 404, '没有找到这个协作组。');
   try {
-    advanceWorkgroup(db, group);
+    const beforeArtifacts = db.artifactSpaces.reduce((sum, space) => sum + (space.artifacts?.length || 0), 0);
+    advanceWorkgroup(db, group, getStorageInfo().dataDir);
+    const afterArtifacts = db.artifactSpaces.reduce((sum, space) => sum + (space.artifacts?.length || 0), 0);
+    if (afterArtifacts > beforeArtifacts) {
+      addLog(
+        'info',
+        '协作产出归档',
+        `《${group.title}》第 ${group.totalRounds} 轮的 ${afterArtifacts - beforeArtifacts} 份成员提交已归档到项目产物空间。`,
+        { agentId: group.assistantId, duration: 0.2 },
+      );
+    }
     if (group.status === 'awaiting_approval') {
       addLog(
         'info',
@@ -890,7 +904,7 @@ app.post('/api/workgroups/:id/complete', (req, res) => {
   const group = db.workgroups.find((item) => item.id === req.params.id);
   if (!group) return fail(res, 404, '没有找到这个协作组。');
   try {
-    finishWorkgroup(db, group);
+    finishWorkgroup(db, group, getStorageInfo().dataDir);
     addLog('info', '协作组已结束', `你结束了《${group.title}》的协作，成果记录已保留。`, {
       agentId: group.assistantId,
       duration: 0.2,

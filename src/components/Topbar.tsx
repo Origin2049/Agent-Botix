@@ -33,7 +33,7 @@ const PAGE_LABELS: Array<[string, string]> = [
 
 function getCurrentLabel(pathname: string): string {
   const match = PAGE_LABELS.find(([prefix]) => pathname === prefix || pathname.startsWith(`${prefix}/`));
-  return match ? match[1] : '概览';
+  return match ? match[1] : '作战大屏';
 }
 
 export function Topbar({ onOpenMenu, onOpenSearch }: TopbarProps) {

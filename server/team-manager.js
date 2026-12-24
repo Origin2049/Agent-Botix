@@ -15,6 +15,18 @@ const DOMAIN_ROLES = [
   [/^(?:客服|客户服务)$/, '客服专员'],
   [/^(?:产品)$/, '产品经理'],
   [/^(?:人力|人事|hr)$/, '人力资源专员'],
+  [/^(?:助理|制片|统筹)$/, '制片助理'],
+  [/^(?:编剧|脚本|剧本)$/, '脚本编剧'],
+  [/^(?:分镜|分镜设计)$/, '分镜设计师'],
+  [/^(?:图片|图片生成|图像生成|生图|绘图)$/, '图片生成师'],
+  [/^(?:视频|视频生成|短片|影片)$/, '视频生成师'],
+];
+
+const TEAM_TEMPLATES = [
+  {
+    pattern: /短剧|微短剧/i,
+    roles: ['制片助理', '脚本编剧', '分镜设计师', '图片生成师', '视频生成师'],
+  },
 ];
 
 const ROLE_SKILL_HINTS = [
@@ -58,12 +70,19 @@ function cleanRolePart(raw) {
     /^(?:并且|还有|以及|加上|包括|包含|需要|然后|另外|再|还|一个|一名|一位|几个|个|名|位|支|组|和|与|及)\s*/g,
     '',
   );
-  value = value.replace(/(?:的)?\s*(?:bot|机器人|智能体|成员|岗位|角色)$/i, '').trim();
-  value = value.replace(/(?:团队|小组)$/, '').trim();
+  value = value.replace(
+    /(?:的)?\s*(?:bot|机器人|智能体|成员|岗位|角色)\s*(?:工作群|工作团队|团队|小组|群)?$/i,
+    '',
+  ).trim();
+  value = value.replace(/(?:工作群|工作团队|工作小组|团队|小组|群)$/, '').trim();
   value = value.replace(/^叫(?:做)?[^的]{1,10}的?/, '').trim();
   value = value.replace(/^(?:的|做|担任|来当)/, '').trim();
   if (!value || value.length < 2 || value.length > 28) return '';
-  if (/(?:什么|哪些|哪个|多少|怎样|怎么|如何|负责|用于|用来|主要|需要|希望|可以|能否|一下|这个|那个|这种|那种)/.test(value)) {
+  if (
+    /(?:什么|哪些|哪个|多少|怎样|怎么|如何|负责|用于|用来|主要|需要|希望|可以|能否|一下|这个|那个|这种|那种|每个|要有|责任|分工|顺便|拉个|群聊)/.test(
+      value,
+    )
+  ) {
     return '';
   }
   return canonicalRole(value);
@@ -131,7 +150,12 @@ export function parseManagerCommand(content) {
     .split(/[、，,；;]|以及|还有|和|与|及/)
     .map((part) => cleanRolePart(part))
     .filter(Boolean);
-  const roles = [...new Set(parts)].slice(0, 8);
+  let roles = [...new Set(parts)].slice(0, 8);
+  if (/(?:团队|工作群|群|小组|组队)/.test(text)) {
+    const template = TEAM_TEMPLATES.find((item) => item.pattern.test(text));
+    const onlyTemplateNoise = roles.every((role) => /短剧|生成|制作|工作群|团队|分工|责任/.test(role));
+    if (template && (roles.length === 0 || onlyTemplateNoise)) roles = [...template.roles];
+  }
   return { roles, explicitName: explicitName.slice(0, 20) };
 }
 
@@ -232,15 +256,33 @@ function uniqueAgentName(db, requested, role) {
   return `${base} ${crypto.randomUUID().slice(0, 4)}`;
 }
 
-function pickModel(db, request) {
-  const defaultConfig = getDefaultModelConfig(db.settings, 'text');
-  const matched = (db.settings.modelConfigs || [])
-    .filter((config) => modelModalityOf(config) === 'text' && config.name && request.includes(config.name))
+const IMAGE_ROLE_RE = /图片|图像|视觉|设计|分镜|画师|插画|海报|封面|摄影|美术|生图|绘图|文生图|导演/;
+const VIDEO_ROLE_RE = /视频|影片|短片|短剧|影视|动画|剪辑|导演|摄像|运镜|文生视频/;
+
+function pickModelForModality(db, request, modality) {
+  const configs = (db.settings.modelConfigs || []).filter(
+    (config) => modelModalityOf(config) === modality,
+  );
+  const matched = configs
+    .filter((config) => config.name && request.includes(config.name))
     .sort((left, right) => right.name.length - left.name.length)[0];
-  const config = matched ? getModelConfig(db.settings, matched.id) || defaultConfig : defaultConfig;
+  if (matched) return getModelConfig(db.settings, matched.id) || null;
+  return getDefaultModelConfig(db.settings, modality);
+}
+
+function pickModelBindings(db, role, request) {
+  const text = pickModelForModality(db, request, 'text');
+  const image = pickModelForModality(db, request, 'image');
+  const video = pickModelForModality(db, request, 'video');
+  const wantsAll = /(?:三个模型|三模型|三套模型|全套模型|全部模型|所有模型)/.test(request);
+  const needsImage = wantsAll || IMAGE_ROLE_RE.test(role);
+  const needsVideo = wantsAll || VIDEO_ROLE_RE.test(role);
+  const defaultText = getDefaultModelConfig(db.settings, 'text');
   return {
-    modelConfigId: matched && matched.id !== defaultConfig?.id ? config?.id : undefined,
-    model: config?.model || db.settings.model || '',
+    text,
+    image: needsImage ? image : null,
+    video: needsVideo ? video : null,
+    modelConfigId: text && text.id !== defaultText?.id ? text.id : undefined,
   };
 }
 
@@ -283,7 +325,7 @@ export function maybeHandleManagerCommand(db, assistant, content) {
     const pluginIds = pluginsForRole(db, role, content);
     const knowledge = knowledgeForRole(db, role, sourceDocuments);
     if (knowledge.created) createdDocuments.push(knowledge.created);
-    const model = pickModel(db, content);
+    const models = pickModelBindings(db, role, content);
     const timestamp = nowIso();
     const agent = {
       id: `agent-${crypto.randomUUID().slice(0, 8)}`,
@@ -295,8 +337,10 @@ export function maybeHandleManagerCommand(db, assistant, content) {
         `工作方式：先确认目标、边界与验收标准；结论先行，再给依据与下一步；区分事实、推断与假设，不编造数据；` +
         `交付必须可检查、可执行。遇到不确定的信息先说明缺什么，完成后向总经理小序提交可核对的成果。\n\n` +
         `用户的原始要求：${content}`,
-      model: model.model,
-      ...(model.modelConfigId ? { modelConfigId: model.modelConfigId } : {}),
+      model: models.text?.model || db.settings.model || '',
+      ...(models.modelConfigId ? { modelConfigId: models.modelConfigId } : {}),
+      ...(models.image ? { imageModelConfigId: models.image.id } : {}),
+      ...(models.video ? { videoModelConfigId: models.video.id } : {}),
       color: style.color,
       icon: style.icon,
       status: 'online',
@@ -316,7 +360,7 @@ export function maybeHandleManagerCommand(db, assistant, content) {
     const knowledgeTitles = knowledge.ids
       .map((id) => db.documents.find((doc) => doc.id === id)?.title)
       .filter(Boolean);
-    created.push({ agent, skillNames, knowledgeTitles, pluginCount: pluginIds.length });
+    created.push({ agent, skillNames, knowledgeTitles, pluginCount: pluginIds.length, models });
   }
 
   if (!created.length) {
@@ -335,6 +379,12 @@ export function maybeHandleManagerCommand(db, assistant, content) {
     lines.push(`- **${item.agent.name}** · ${item.agent.role}`);
     lines.push(`  - 工具箱：${item.skillNames.join('、') || '已配置工作区 Skill'}${item.pluginCount ? `，并选择了 ${item.pluginCount} 个插件` : ''}`);
     lines.push(`  - 知识库：${item.knowledgeTitles.join('、') || '已配置'}`);
+    const modelParts = [
+      item.models?.text ? `文本「${item.models.text.name}」` : '',
+      item.models?.image ? `图片「${item.models.image.name}」` : '',
+      item.models?.video ? `视频「${item.models.video.name}」` : '',
+    ].filter(Boolean);
+    if (modelParts.length) lines.push(`  - 模型：${modelParts.join(' · ')}`);
   }
   if (createdDocuments.length) {
     lines.push('', `已为${createdDocuments.length === 1 ? '这个岗位' : '这些岗位'}建立岗位工作说明并加入知识库：${createdDocuments.map((doc) => `《${doc.title}》`).join('、')}。`);
