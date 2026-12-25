@@ -30,7 +30,7 @@ const ctx = {
       listBundles: async () => [
         {
           name: 'agent-bot-workbench',
-          version: '1.9.0',
+          version: '1.9.1',
           description: 'Workbench bundle',
           enabled: true,
           installed: true,
@@ -526,6 +526,34 @@ if (
   throw new Error('Knowledge folder source did not enforce its source-of-truth behavior.');
 }
 fs.rmSync(knowledgeFolderRoot, { recursive: true, force: true });
+
+const largeKnowledgeFolder = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-bot-knowledge-large-'));
+for (let index = 1; index <= 501; index += 1) {
+  const number = String(index).padStart(3, '0');
+  fs.writeFileSync(
+    path.join(largeKnowledgeFolder, `资料-${number}.md`),
+    `# 资料 ${number}\n\n第 ${index} 条知识内容，用于验证超过 500 篇的文件夹可以一次导入。`,
+    'utf8',
+  );
+}
+const largeFolderConnect = await json('POST', '/api/knowledge-folder', { path: largeKnowledgeFolder });
+const largeFolderState = largeFolderConnect.payload;
+console.log(
+  'knowledge folder supports more than 500 files',
+  largeFolderConnect.status,
+  largeFolderState.knowledgeFolder?.fileCount === 501,
+  largeFolderState.documents.length === 501,
+  largeFolderState.knowledgeFolder?.maxFiles === 5000,
+);
+if (
+  largeFolderConnect.status !== 200 ||
+  largeFolderState.knowledgeFolder?.fileCount !== 501 ||
+  largeFolderState.documents.length !== 501
+) {
+  throw new Error('Knowledge folder still rejects a folder with more than 500 files.');
+}
+await json('DELETE', '/api/knowledge-folder', {});
+fs.rmSync(largeKnowledgeFolder, { recursive: true, force: true });
 
 await new Promise((resolve) => server.close(resolve));
 for (const disposer of effects) if (typeof disposer === 'function') disposer();

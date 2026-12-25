@@ -103,6 +103,7 @@ export interface KnowledgeFolderSource {
   path: string;
   lastSyncedAt: string;
   fingerprint?: string;
+  maxFiles?: number;
   fileCount: number;
   totalChars: number;
   failures: string[];

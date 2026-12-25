@@ -10,9 +10,15 @@ import {
   importTitleFromName,
 } from './document-import.js';
 
-export const KNOWLEDGE_FOLDER_MAX_FILES = 500;
+export const KNOWLEDGE_FOLDER_DEFAULT_MAX_FILES = 5000;
 const MAX_FOLDER_DEPTH = 8;
 const SKIP_DIRECTORIES = new Set(['node_modules', '.git', '.svn', '.hg', '__MACOSX']);
+
+export function knowledgeFolderMaxFiles() {
+  const configured = Number(process.env.AGENT_BOT_KNOWLEDGE_FOLDER_MAX_FILES);
+  if (Number.isFinite(configured) && configured >= 1) return Math.floor(configured);
+  return KNOWLEDGE_FOLDER_DEFAULT_MAX_FILES;
+}
 
 export class KnowledgeFolderError extends Error {
   constructor(message, status = 400) {
@@ -48,6 +54,7 @@ function fileFingerprint(entries) {
 async function collectFolderFiles(root) {
   const files = [];
   const failures = [];
+  const maxFiles = knowledgeFolderMaxFiles();
 
   async function walk(directory, depth) {
     let entries;
@@ -73,9 +80,9 @@ async function collectFolderFiles(root) {
       if (!entry.isFile()) continue;
       const format = getImportFormat(entry.name);
       if (!format) continue;
-      if (files.length >= KNOWLEDGE_FOLDER_MAX_FILES) {
+      if (files.length >= maxFiles) {
         throw new KnowledgeFolderError(
-          `文件夹中有超过 ${KNOWLEDGE_FOLDER_MAX_FILES} 个可导入文件，请减少文件数量后再连接。`,
+          `文件夹中的可导入文件超过当前上限 ${maxFiles} 篇。可以设置环境变量 AGENT_BOT_KNOWLEDGE_FOLDER_MAX_FILES（例如 10000）后重启 DSH 再连接。`,
         );
       }
       try {
@@ -130,12 +137,14 @@ export async function syncKnowledgeFolder(db, requestedPath, { force = true } = 
   if (!stat.isDirectory()) throw new KnowledgeFolderError(`这个路径不是文件夹：「${root}」`);
 
   const { files, failures } = await collectFolderFiles(root);
+  const maxFiles = knowledgeFolderMaxFiles();
   const fingerprint = fileFingerprint(files);
   const previousFolder = db.knowledgeFolder || null;
   if (
     !force &&
     previousFolder?.path === root &&
-    previousFolder?.fingerprint === fingerprint
+    previousFolder?.fingerprint === fingerprint &&
+    previousFolder?.maxFiles === maxFiles
   ) {
     return {
       changed: false,
@@ -215,6 +224,7 @@ export async function syncKnowledgeFolder(db, requestedPath, { force = true } = 
     path: root,
     lastSyncedAt: now,
     fingerprint,
+    maxFiles,
     fileCount: nextDocuments.length,
     totalChars: nextDocuments.reduce((sum, document) => sum + (document.content?.length || 0), 0),
     failures: failures.slice(0, 30),

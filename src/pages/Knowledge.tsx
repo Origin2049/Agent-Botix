@@ -550,7 +550,7 @@ export function KnowledgePage() {
             <label className="field">
               <span className="field-label">
                 文件夹路径
-                <small>支持子文件夹 · 最多 500 篇 · 单文件 20MB</small>
+                <small>支持子文件夹 · 默认最多 5,000 篇 · 单文件 20MB</small>
               </span>
               <div className="kb-folder-input-row">
                 <input
