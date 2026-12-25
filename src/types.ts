@@ -7,6 +7,8 @@ export interface AgentStats {
   tokens: number;
 }
 
+export type KnowledgeScope = 'selected' | 'all';
+
 export interface Agent {
   id: string;
   name: string;
@@ -24,6 +26,7 @@ export interface Agent {
   tools: string[];
   plugins: string[];
   knowledgeIds: string[];
+  knowledgeScope?: KnowledgeScope;
   temperature: number;
   createdAt: string;
   stats: AgentStats;

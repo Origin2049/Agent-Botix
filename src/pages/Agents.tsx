@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
+  BookOpen,
   Bot,
   Check,
   ChevronDown,
@@ -30,9 +31,15 @@ import {
   MODEL_LABELS,
   type Agent,
   type AgentStatus,
+  type KnowledgeScope,
   type ToolItem,
 } from '../types';
 import { cn } from '../utils';
+import {
+  knowledgeQueryTerms,
+  searchKnowledgeDocuments,
+  splitKnowledgeHighlight,
+} from '../knowledgeSearch';
 
 interface AgentFormState {
   name: string;
@@ -47,6 +54,7 @@ interface AgentFormState {
   tools: string[];
   plugins: string[];
   knowledgeIds: string[];
+  knowledgeScope: KnowledgeScope;
   temperature: number;
 }
 
@@ -67,6 +75,7 @@ function createBlankForm(agentCount: number): AgentFormState {
     tools: [],
     plugins: [],
     knowledgeIds: [],
+    knowledgeScope: 'selected',
     temperature: 0.6,
   };
 }
@@ -85,6 +94,7 @@ function formFromAgent(agent: Agent): AgentFormState {
     tools: [...agent.tools],
     plugins: [...(agent.plugins || [])],
     knowledgeIds: [...(agent.knowledgeIds || [])],
+    knowledgeScope: agent.knowledgeScope === 'all' ? 'all' : 'selected',
     temperature: agent.temperature,
   };
 }
@@ -105,6 +115,8 @@ export function AgentsPage() {
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Agent | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [knowledgeQuery, setKnowledgeQuery] = useState('');
+  const [knowledgeOnlyEnabled, setKnowledgeOnlyEnabled] = useState(false);
 
   if (!state) return null;
   const { agents, tools, settings, managedPlugins, documents } = state;
@@ -113,6 +125,8 @@ export function AgentsPage() {
     setEditing(null);
     setForm(createBlankForm(agents.length));
     setFormError('');
+    setKnowledgeQuery('');
+    setKnowledgeOnlyEnabled(false);
     setDrawerOpen(true);
   };
 
@@ -120,6 +134,8 @@ export function AgentsPage() {
     setEditing(agent);
     setForm(formFromAgent(agent));
     setFormError('');
+    setKnowledgeQuery('');
+    setKnowledgeOnlyEnabled(false);
     setDrawerOpen(true);
   };
 
@@ -149,6 +165,8 @@ export function AgentsPage() {
     setEditing(null);
     setForm(null);
     setFormError('');
+    setKnowledgeQuery('');
+    setKnowledgeOnlyEnabled(false);
   };
 
   const visibleAgents = useMemo(() => {
@@ -162,6 +180,21 @@ export function AgentsPage() {
         .includes(needle);
     });
   }, [agents, filter, query, settings.modelConfigs]);
+
+  const enabledKnowledgeCount = documents.filter((document) => document.enabled).length;
+  const knowledgeTerms = useMemo(() => knowledgeQueryTerms(knowledgeQuery), [knowledgeQuery]);
+  const knowledgeSearchPool = useMemo(
+    () => (knowledgeOnlyEnabled ? documents.filter((document) => document.enabled) : documents),
+    [documents, knowledgeOnlyEnabled],
+  );
+  const knowledgeResults = useMemo(
+    () =>
+      form?.knowledgeScope === 'all'
+        ? []
+        : searchKnowledgeDocuments(knowledgeSearchPool, knowledgeQuery),
+    [form?.knowledgeScope, knowledgeQuery, knowledgeSearchPool],
+  );
+  const visibleKnowledgeResults = knowledgeResults.slice(0, 80);
 
   const counts = {
     all: agents.length,
@@ -205,8 +238,12 @@ export function AgentsPage() {
         setFormError('硬性配置未完成：请在「工具箱配置」中至少选择一个 Skill 或插件。');
         return;
       }
-      if (form.knowledgeIds.length === 0) {
-        setFormError('硬性配置未完成：请在「知识库配置」中至少选择一篇知识文档。');
+      if (form.knowledgeScope === 'all' && !documents.some((document) => document.enabled)) {
+        setFormError('硬性配置未完成：知识库中没有已启用的文档，请先启用至少一篇，或改为「精准选择」。');
+        return;
+      }
+      if (form.knowledgeScope !== 'all' && form.knowledgeIds.length === 0) {
+        setFormError('硬性配置未完成：请在「知识库配置」中至少选择一篇知识文档，或改为「通读全部知识库」。');
         return;
       }
     }
@@ -226,6 +263,7 @@ export function AgentsPage() {
         tools: form.tools,
         plugins: form.plugins,
         knowledgeIds: form.knowledgeIds,
+        knowledgeScope: form.knowledgeScope,
         temperature: form.temperature,
       };
       const response = editing
@@ -865,8 +903,50 @@ export function AgentsPage() {
                 <span>04</span>
                 知识库配置
                 <em className="required-badge">必填</em>
-                <small>已选 {form.knowledgeIds.length} 篇</small>
+                <small>
+                  {form.knowledgeScope === 'all'
+                    ? `全库 ${enabledKnowledgeCount} 篇已启用`
+                    : `已选 ${form.knowledgeIds.length} 篇`}
+                </small>
               </div>
+
+              <div className="knowledge-scope-switch" role="radiogroup" aria-label="知识库读取方式">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={form.knowledgeScope === 'all'}
+                  className={cn('knowledge-scope-option', form.knowledgeScope === 'all' && 'is-active')}
+                  onClick={() => updateForm('knowledgeScope', 'all')}
+                  disabled={documents.length === 0}
+                >
+                  <span className="knowledge-scope-icon">
+                    <BookOpen size={17} />
+                  </span>
+                  <span>
+                    <strong>通读全部知识库</strong>
+                    <small>自动用全部已启用文档；知识库以后新增的文档也会自动生效。</small>
+                  </span>
+                  {form.knowledgeScope === 'all' && <Check size={15} />}
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={form.knowledgeScope === 'selected'}
+                  className={cn('knowledge-scope-option', form.knowledgeScope === 'selected' && 'is-active')}
+                  onClick={() => updateForm('knowledgeScope', 'selected')}
+                  disabled={documents.length === 0}
+                >
+                  <span className="knowledge-scope-icon">
+                    <Search size={17} />
+                  </span>
+                  <span>
+                    <strong>精准搜索并选择</strong>
+                    <small>输入关键词，按标题、分类和正文筛选，再勾选需要给它的文档。</small>
+                  </span>
+                  {form.knowledgeScope === 'selected' && <Check size={15} />}
+                </button>
+              </div>
+
               {documents.length === 0 ? (
                 <div className="form-empty-note">
                   <FileText size={17} />
@@ -875,52 +955,173 @@ export function AgentsPage() {
                     去创建 →
                   </Link>
                 </div>
-              ) : (
-                <div className="tool-check-grid">
-                  {documents.map((document) => {
-                    const selected = form.knowledgeIds.includes(document.id);
-                    return (
-                      <label
-                        key={document.id}
-                        className={cn(
-                          'tool-check',
-                          selected && 'is-selected',
-                          !document.enabled && 'is-disabled-global',
-                        )}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={selected}
-                          onChange={(event) => {
-                            const checked = event.target.checked;
-                            updateForm(
-                              'knowledgeIds',
-                              checked
-                                ? [...form.knowledgeIds, document.id]
-                                : form.knowledgeIds.filter((id) => id !== document.id),
-                            );
-                          }}
-                        />
-                        <span
-                          className="tool-check-icon"
-                          style={{ color: '#5F805A', background: '#edf5e3' }}
-                        >
-                          <FileText size={16} />
-                        </span>
-                        <span className="tool-check-copy">
-                          <strong>{document.title}</strong>
-                          <small>
-                            {document.category || '未分类'} · {document.enabled ? '已启用' : '已停用'} ·{' '}
-                            {document.source === 'import' ? '导入文档' : '手动创建'}
-                          </small>
-                        </span>
-                        <span className="tool-check-box">{selected && <Check size={13} />}</span>
-                      </label>
-                    );
-                  })}
+              ) : form.knowledgeScope === 'all' ? (
+                <div className="knowledge-all-panel">
+                  <span className="knowledge-all-panel-icon">
+                    <BookOpen size={20} />
+                  </span>
+                  <div>
+                    <strong>
+                      {enabledKnowledgeCount > 0
+                        ? `${enabledKnowledgeCount} 篇已启用的知识文档会全部纳入这个 Bot。`
+                        : '知识库里目前没有已启用的文档。'}
+                    </strong>
+                    <p>
+                      不需要逐个勾选。之后知识库新增或停用的文档都会实时反映到「通读全部」；
+                      停用的文档不会被读取，也无需回来重新保存 Bot。
+                    </p>
+                  </div>
                 </div>
+              ) : (
+                <>
+                  <div className="knowledge-picker-tools">
+                    <label className="search-field knowledge-picker-search">
+                      <Search size={15} />
+                      <input
+                        value={knowledgeQuery}
+                        onChange={(event) => setKnowledgeQuery(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') event.preventDefault();
+                        }}
+                        placeholder="搜索标题、正文、分类… 例如：分镜 提示词"
+                        aria-label="搜索知识文档以选择"
+                      />
+                      {knowledgeQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setKnowledgeQuery('')}
+                          aria-label="清空知识搜索"
+                        >
+                          <X size={13} />
+                        </button>
+                      )}
+                    </label>
+                    <label className="knowledge-enabled-filter">
+                      <input
+                        type="checkbox"
+                        checked={knowledgeOnlyEnabled}
+                        onChange={(event) => setKnowledgeOnlyEnabled(event.target.checked)}
+                      />
+                      仅看已启用
+                    </label>
+                  </div>
+
+                  <div className="knowledge-result-bar">
+                    <span aria-live="polite">
+                      {knowledgeQuery.trim() ? `找到 ${knowledgeResults.length} 篇` : `共 ${knowledgeResults.length} 篇`}
+                      {knowledgeTerms.length > 0 && (
+                        <small>匹配词：{knowledgeTerms.join(' · ')}</small>
+                      )}
+                      {knowledgeResults.length > visibleKnowledgeResults.length && (
+                        <small>先显示前 {visibleKnowledgeResults.length} 篇</small>
+                      )}
+                    </span>
+                    <span className="knowledge-bulk-actions">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const resultIds = knowledgeResults.map((result) => result.document.id);
+                          updateForm('knowledgeIds', [...new Set([...form.knowledgeIds, ...resultIds])]);
+                        }}
+                        disabled={knowledgeResults.length === 0}
+                      >
+                        全选当前结果
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const resultIds = new Set(knowledgeResults.map((result) => result.document.id));
+                          updateForm(
+                            'knowledgeIds',
+                            form.knowledgeIds.filter((id) => !resultIds.has(id)),
+                          );
+                        }}
+                        disabled={knowledgeResults.length === 0}
+                      >
+                        取消当前结果
+                      </button>
+                    </span>
+                  </div>
+
+                  {knowledgeResults.length === 0 ? (
+                    <div className="knowledge-no-results">
+                      没有找到包含这些关键词的知识文档。可以换个关键词、减少关键词，或关闭「仅看已启用」。
+                    </div>
+                  ) : (
+                    <div className="tool-check-grid knowledge-check-grid">
+                      {visibleKnowledgeResults.map(({ document, snippet, matchedTerms, titleMatched }) => {
+                        const selected = form.knowledgeIds.includes(document.id);
+                        return (
+                          <label
+                            key={document.id}
+                            className={cn(
+                              'tool-check',
+                              selected && 'is-selected',
+                              !document.enabled && 'is-disabled-global',
+                            )}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selected}
+                              onChange={(event) => {
+                                const checked = event.target.checked;
+                                updateForm(
+                                  'knowledgeIds',
+                                  checked
+                                    ? [...form.knowledgeIds, document.id]
+                                    : form.knowledgeIds.filter((id) => id !== document.id),
+                                );
+                              }}
+                            />
+                            <span
+                              className="tool-check-icon"
+                              style={{ color: '#5F805A', background: '#edf5e3' }}
+                            >
+                              <FileText size={16} />
+                            </span>
+                            <span className="tool-check-copy">
+                              <strong className="knowledge-result-title">
+                                {splitKnowledgeHighlight(document.title, matchedTerms).map((part, index) =>
+                                  part.match ? (
+                                    <mark key={`${index}-${part.text}`}>{part.text}</mark>
+                                  ) : (
+                                    <span key={`${index}-${part.text}`}>{part.text}</span>
+                                  ),
+                                )}
+                              </strong>
+                              <small>
+                                {document.category || '未分类'} · {document.enabled ? '已启用' : '已停用'} ·{' '}
+                                {document.source === 'import'
+                                  ? '导入文档'
+                                  : document.source === 'folder'
+                                    ? '文件夹同步'
+                                    : '手动创建'}
+                                {matchedTerms.length > 0 && (titleMatched ? ' · 标题命中' : ' · 内容命中')}
+                              </small>
+                              <small className="knowledge-result-snippet">
+                                {splitKnowledgeHighlight(snippet, matchedTerms).map((part, index) =>
+                                  part.match ? (
+                                    <mark key={`${index}-${part.text}`}>{part.text}</mark>
+                                  ) : (
+                                    <span key={`${index}-${part.text}`}>{part.text}</span>
+                                  ),
+                                )}
+                              </small>
+                            </span>
+                            <span className="tool-check-box">{selected && <Check size={13} />}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
               )}
-              <p className="form-hint">只把已选且启用的知识文档加入该 Bot 的上下文；未选中的知识不会发送给它。</p>
+              <p className="form-hint">
+                {form.knowledgeScope === 'all'
+                  ? `已开启「通读全部知识库」：这个 Bot 会自动读取全部 ${enabledKnowledgeCount} 篇已启用文档；后续知识库变化不需要回来重新勾选。`
+                  : '只把已勾选且已启用的知识文档加入该 Bot 的上下文；搜索只用于筛选，勾选后才生效。'}
+                {' '}单次对话仍受知识预算限制。
+              </p>
             </div>
 
             {formError && <div className="form-error-banner">{formError}</div>}

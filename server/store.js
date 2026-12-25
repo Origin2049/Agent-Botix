@@ -199,6 +199,10 @@ export function ensureAgentConfigFields(db) {
       agent.knowledgeIds = [];
       changed = true;
     }
+    if (agent.knowledgeScope !== 'all' && agent.knowledgeScope !== 'selected') {
+      agent.knowledgeScope = 'selected';
+      changed = true;
+    }
   }
   return changed;
 }

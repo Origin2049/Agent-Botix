@@ -36,7 +36,10 @@ function buildModelsEndpoint(baseUrl) {
 
 function buildSystemPrompt(agent, db) {
   const selectedKnowledge = new Set(Array.isArray(agent.knowledgeIds) ? agent.knowledgeIds : []);
-  const docs = (db.documents || []).filter((doc) => doc.enabled && selectedKnowledge.has(doc.id));
+  const readsAllKnowledge = agent.knowledgeScope === 'all';
+  const docs = (db.documents || []).filter(
+    (doc) => doc.enabled && (readsAllKnowledge || selectedKnowledge.has(doc.id)),
+  );
   let knowledge = '';
   if (docs.length) {
     const budget = 8000;

@@ -136,10 +136,19 @@ function validateAgentRequirements(db, candidate) {
   if (invalidSkill) return `工具箱中有已不存在的 Skill：${invalidSkill}。请重新选择。`;
   const invalidPlugin = candidate.plugins.find((id) => !pluginIds.has(id));
   if (invalidPlugin) return `工具箱中有已不存在的插件：${invalidPlugin}。请重新选择。`;
-  if (!Array.isArray(candidate.knowledgeIds) || candidate.knowledgeIds.length === 0) {
-    return '硬性配置未完成：请在「知识库配置」中至少选择一篇知识文档。';
-  }
   const documentIds = new Set((db.documents || []).map((document) => document.id));
+  if (candidate.knowledgeScope === 'all') {
+    if (documentIds.size === 0) {
+      return '硬性配置未完成：知识库还没有文档，无法开启「通读全部知识库」。';
+    }
+    if (!(db.documents || []).some((document) => document.enabled)) {
+      return '知识库中还没有已启用的知识文档，请先启用至少一篇再开启「通读全部知识库」。';
+    }
+    return '';
+  }
+  if (!Array.isArray(candidate.knowledgeIds) || candidate.knowledgeIds.length === 0) {
+    return '硬性配置未完成：请在「知识库配置」中至少选择一篇知识文档，或改为「通读全部知识库」。';
+  }
   const invalidDocument = candidate.knowledgeIds.find((id) => !documentIds.has(id));
   if (invalidDocument) return `知识库配置中有已不存在的文档：${invalidDocument}。请重新选择。`;
   return '';
@@ -236,11 +245,22 @@ app.post('/api/agents', (req, res) => {
   ) {
     return fail(res, 400, '工具与知识库配置格式不正确。');
   }
+  if (body.knowledgeScope !== undefined && !['selected', 'all'].includes(body.knowledgeScope)) {
+    return fail(res, 400, '知识库读取模式不正确。');
+  }
   const systemPrompt = cleanText(body.systemPrompt, 6000);
   const tools = uniqueStringIds(body.tools);
   const plugins = uniqueStringIds(body.plugins);
   const knowledgeIds = uniqueStringIds(body.knowledgeIds);
-  const requirement = validateAgentRequirements(db, { role, systemPrompt, tools, plugins, knowledgeIds });
+  const knowledgeScope = body.knowledgeScope === 'all' ? 'all' : 'selected';
+  const requirement = validateAgentRequirements(db, {
+    role,
+    systemPrompt,
+    tools,
+    plugins,
+    knowledgeIds,
+    knowledgeScope,
+  });
   if (requirement) return fail(res, 400, requirement);
   const defaultModelConfig = getDefaultModelConfig(db.settings, 'text');
   let modelConfigId;
@@ -281,6 +301,7 @@ app.post('/api/agents', (req, res) => {
     tools,
     plugins,
     knowledgeIds,
+    knowledgeScope,
     temperature: clampTemperature(body.temperature),
     createdAt: nowIso(),
     stats: { conversations: 0, successRate: 100, avgResponse: 1.2, tokens: 0 },
@@ -308,7 +329,16 @@ app.put('/api/agents/:id', (req, res) => {
   ) {
     return fail(res, 400, '工具与知识库配置格式不正确。');
   }
-  const requirementTouched = ['role', 'systemPrompt', 'tools', 'plugins', 'knowledgeIds'].some(
+  if (body.knowledgeScope !== undefined && !['selected', 'all'].includes(body.knowledgeScope)) {
+    return fail(res, 400, '知识库读取模式不正确。');
+  }
+  const nextKnowledgeScope =
+    body.knowledgeScope !== undefined
+      ? body.knowledgeScope
+      : agent.knowledgeScope === 'all'
+        ? 'all'
+        : 'selected';
+  const requirementTouched = ['role', 'systemPrompt', 'tools', 'plugins', 'knowledgeIds', 'knowledgeScope'].some(
     (key) => body[key] !== undefined,
   );
   if (requirementTouched && agent.kind !== 'assistant') {
@@ -318,6 +348,7 @@ app.put('/api/agents/:id', (req, res) => {
       tools: body.tools !== undefined ? uniqueStringIds(body.tools) : agent.tools,
       plugins: body.plugins !== undefined ? uniqueStringIds(body.plugins) : agent.plugins,
       knowledgeIds: body.knowledgeIds !== undefined ? uniqueStringIds(body.knowledgeIds) : agent.knowledgeIds,
+      knowledgeScope: nextKnowledgeScope,
     };
     const requirement = validateAgentRequirements(db, candidate);
     if (requirement) return fail(res, 400, requirement);
@@ -368,6 +399,7 @@ app.put('/api/agents/:id', (req, res) => {
   }
   if (body.plugins !== undefined) agent.plugins = uniqueStringIds(body.plugins);
   if (body.knowledgeIds !== undefined) agent.knowledgeIds = uniqueStringIds(body.knowledgeIds);
+  if (body.knowledgeScope !== undefined) agent.knowledgeScope = nextKnowledgeScope;
   if (body.status !== undefined) {
     if (!['online', 'paused'].includes(body.status)) return fail(res, 400, '智能体状态不正确。');
     agent.status = body.status;

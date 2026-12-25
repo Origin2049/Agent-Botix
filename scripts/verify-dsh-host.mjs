@@ -30,7 +30,7 @@ const ctx = {
       listBundles: async () => [
         {
           name: 'agent-bot-workbench',
-          version: '1.9.1',
+          version: '1.10.0',
           description: 'Workbench bundle',
           enabled: true,
           installed: true,
@@ -452,6 +452,45 @@ console.log(
   'short drama team template',
   shortDramaCommand?.roles.join('、') === '制片助理、脚本编剧、分镜设计师、图片生成师、视频生成师',
 );
+
+const allScopeUpdate = await json('PUT', `/api/agents/${agentId}`, {
+  knowledgeIds: [],
+  knowledgeScope: 'all',
+});
+const allScopeState = allScopeUpdate.payload;
+const allScopeAgent = allScopeState.agents.find((agent) => agent.id === agentId);
+const allScopePrompt = buildMessages(allScopeAgent, { messages: [] }, allScopeState)[0].content;
+const allScopeDocResponse = await json('POST', '/api/documents', {
+  title: '全库动态文档',
+  content: '全库动态知识标记 ALL_SCOPE_DYNAMIC_2026。',
+});
+const allScopeState2 = allScopeDocResponse.payload;
+const allScopePrompt2 = buildMessages(
+  allScopeState2.agents.find((agent) => agent.id === agentId),
+  { messages: [] },
+  allScopeState2,
+)[0].content;
+const invalidScopeResponse = await json('PUT', `/api/agents/${agentId}`, {
+  knowledgeScope: 'invalid-scope',
+});
+console.log(
+  'knowledge all scope',
+  allScopeUpdate.status === 200,
+  allScopeAgent?.knowledgeScope === 'all',
+  allScopeAgent?.knowledgeIds.length === 0,
+  allScopePrompt.includes('QUANTUM_RELEASE_CHECKLIST_2026'),
+  allScopePrompt2.includes('ALL_SCOPE_DYNAMIC_2026'),
+  invalidScopeResponse.status === 400,
+);
+if (
+  allScopeUpdate.status !== 200 ||
+  allScopeAgent?.knowledgeScope !== 'all' ||
+  allScopeAgent.knowledgeIds.length !== 0 ||
+  !allScopePrompt2.includes('ALL_SCOPE_DYNAMIC_2026') ||
+  invalidScopeResponse.status !== 400
+) {
+  throw new Error('Knowledge all scope did not include all enabled documents dynamically.');
+}
 
 const knowledgeFolderRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-bot-knowledge-folder-'));
 fs.mkdirSync(path.join(knowledgeFolderRoot, '子目录'), { recursive: true });

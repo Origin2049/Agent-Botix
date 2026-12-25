@@ -335,6 +335,7 @@ export function maybeHandleManagerCommand(db, assistant, content) {
       tools: skillIds,
       plugins: pluginIds,
       knowledgeIds: knowledge.ids,
+      knowledgeScope: 'selected',
       temperature: 0.6,
       createdAt: timestamp,
       stats: { conversations: 0, successRate: 100, avgResponse: 1.2, tokens: 0 },
