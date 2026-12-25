@@ -15,6 +15,8 @@ let dataDir = process.env.AGENT_BOT_DATA_DIR
   : DEFAULT_DATA_DIR;
 let dbPath = path.join(dataDir, 'db.json');
 let db = null;
+// The host recomposes this module when the linked bundle reloads; reloading
+// the module also refreshes the cached JSON snapshot from disk.
 
 function loadDb() {
   fs.mkdirSync(dataDir, { recursive: true });

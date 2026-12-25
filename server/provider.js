@@ -62,7 +62,11 @@ function buildKnowledgePrompt(retrieval) {
 function buildSystemPrompt(agent, db, retrieval) {
   const knowledge = buildKnowledgePrompt(retrieval);
   const capabilities = buildCapabilityPromptSection(db, agent);
-  return `${agent.systemPrompt || `你是${agent.name}，担任${agent.role}。`}${capabilities}${knowledge}`;
+  const managerGuard =
+    agent.kind === 'assistant'
+      ? '\n\n[团队创建边界]\n只有服务端内置的团队创建流程会真正新增 Bot。普通文字回复只能提出方案，不能声称已创建、已到位或已启动成员；没有收到创建结果时，必须如实说明尚未实际创建，并请用户确认岗位名单。'
+      : '';
+  return `${agent.systemPrompt || `你是${agent.name}，担任${agent.role}。`}${capabilities}${knowledge}${managerGuard}`;
 }
 
 export function buildMessages(agent, session, db, retrieval) {

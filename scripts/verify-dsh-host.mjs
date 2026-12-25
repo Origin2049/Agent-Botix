@@ -11,7 +11,12 @@ import {
   knowledgeQueryTerms,
   retrieveKnowledge,
 } from '../server/knowledge-retrieval.js';
-import { parseManagerCommand } from '../server/team-manager.js';
+import {
+  extractProposedTeamRoles,
+  maybeHandleManagerCommand,
+  parseManagerCommand,
+  parseRoleList,
+} from '../server/team-manager.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-bot-dsh-host-'));
 let route;
@@ -35,7 +40,7 @@ const ctx = {
       listBundles: async () => [
         {
           name: 'agent-bot-workbench',
-          version: '1.11.0',
+          version: '1.11.1',
           description: 'Workbench bundle',
           enabled: true,
           installed: true,
@@ -508,6 +513,112 @@ console.log(
   'short drama team template',
   shortDramaCommand?.roles.join('、') === '制片助理、脚本编剧、分镜设计师、图片生成师、视频生成师',
 );
+
+const multiTurnDb = structuredClone(managerState);
+multiTurnDb.agents = multiTurnDb.agents.filter((agent) => agent.kind === 'assistant');
+const multiTurnAssistant = multiTurnDb.agents[0];
+const bareRoles = parseRoleList('内容策划、视觉设计师、数据分析师');
+const roleListSession = {
+  messages: [
+    { role: 'assistant', content: '可以，请告诉我需要哪些岗位，例如：「帮我创建一个内容策划 Bot」。' },
+    { role: 'user', content: '内容策划、视觉设计师、数据分析师' },
+  ],
+};
+const roleListReply = maybeHandleManagerCommand(
+  multiTurnDb,
+  multiTurnAssistant,
+  '内容策划、视觉设计师、数据分析师',
+  roleListSession,
+);
+console.log(
+  'manager bare role list creates Bots',
+  bareRoles.length === 3,
+  roleListReply?.created.map((item) => item.agent.role).join('、') === '内容策划、视觉设计师、数据分析师',
+  multiTurnDb.agents.length === 4,
+);
+if (
+  bareRoles.length !== 3 ||
+  roleListReply?.created.length !== 3 ||
+  multiTurnDb.agents.length !== 4
+) {
+  throw new Error('The manager did not create Bots from a bare role list after asking for roles.');
+}
+
+const proposedPlan = [
+  '## 团队方案',
+  '',
+  '| Bot | 角色设定要点 | 工具箱 |',
+  '| --- | --- | --- |',
+  '| **内容策划** | 选题与脚本 | 联网搜索 |',
+  '| 视觉设计师 | 封面与配图 | 图像生成 |',
+  '| 数据分析师 | 指标与归因 | 数据分析 |',
+  '| 视频制作 | 分镜与字幕 | 文档阅读 |',
+].join('\n');
+const proposedRoles = extractProposedTeamRoles(proposedPlan);
+const confirmationSession = {
+  messages: [
+    { role: 'assistant', content: proposedPlan },
+    { role: 'user', content: '先按照你推荐的来。不合格的，我们后期再做调整。' },
+  ],
+};
+const confirmationReply = maybeHandleManagerCommand(
+  multiTurnDb,
+  multiTurnAssistant,
+  '先按照你推荐的来。不合格的，我们后期再做调整。',
+  confirmationSession,
+);
+console.log(
+  'manager confirmation creates missing Bot',
+  proposedRoles.join('、') === '内容策划、视觉设计师、数据分析师、视频制作',
+  confirmationReply?.created.length === 1,
+  confirmationReply?.created[0]?.agent.role === '视频制作',
+);
+if (
+  proposedRoles.length !== 4 ||
+  confirmationReply?.created.length !== 1 ||
+  confirmationReply.created[0].agent.role !== '视频制作'
+) {
+  throw new Error('The manager did not execute a confirmed team proposal.');
+}
+
+const complaintReply = maybeHandleManagerCommand(
+  multiTurnDb,
+  multiTurnAssistant,
+  '并没有看见你创建的团队。',
+  confirmationSession,
+);
+console.log(
+  'manager complaint tells the actual team state',
+  parseManagerCommand('并没有看见你创建的团队。') === null,
+  complaintReply?.created.length === 0,
+  complaintReply?.reply.includes('我查过当前团队了'),
+);
+if (!complaintReply?.reply.includes('我查过当前团队了')) {
+  throw new Error('A creation complaint was not answered from the real team state.');
+}
+
+const recoveryDb = structuredClone(managerState);
+recoveryDb.agents = recoveryDb.agents.filter((agent) => agent.kind === 'assistant');
+const recoveryReply = maybeHandleManagerCommand(
+  recoveryDb,
+  multiTurnAssistant,
+  '前面跟你说的，你并没有创建Bot团队。',
+  {
+    messages: [
+      { role: 'assistant', content: proposedPlan },
+      { role: 'user', content: '前面跟你说的，你并没有创建Bot团队。' },
+    ],
+  },
+);
+console.log(
+  'manager complaint recovers approved team plan',
+  recoveryReply?.created.length === 4,
+  recoveryDb.agents.length === 5,
+  recoveryReply?.reply.includes('现在已按之前确认的方案补建'),
+);
+if (recoveryReply?.created.length !== 4 || recoveryDb.agents.length !== 5) {
+  throw new Error('The manager did not recover the previously approved team plan.');
+}
 
 const allScopeUpdate = await json('PUT', `/api/agents/${agentId}`, {
   knowledgeIds: [],

@@ -79,6 +79,13 @@ function cleanRolePart(raw) {
   value = value.replace(/^(?:的|做|担任|来当)/, '').trim();
   if (!value || value.length < 2 || value.length > 28) return '';
   if (
+    /^(?:好的?|好|可以|行|嗯|哦|ok|okay|谢谢|明白|知道了|没问题|确认|就这样|开始吧|是的|对的)$/i.test(
+      value,
+    )
+  ) {
+    return '';
+  }
+  if (
     /(?:什么|哪些|哪个|多少|怎样|怎么|如何|负责|用于|用来|主要|需要|希望|可以|能否|一下|这个|那个|这种|那种|每个|要有|责任|分工|顺便|拉个|群聊)/.test(
       value,
     )
@@ -86,6 +93,98 @@ function cleanRolePart(raw) {
     return '';
   }
   return canonicalRole(value);
+}
+
+export function parseRoleList(content) {
+  const text = String(content ?? '')
+    .replace(/\r?\n/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^(?:好的?|可以|行|嗯|ok|okay)[，,、:：\s]+/i, '')
+    .trim();
+  if (!text) return [];
+  const parts = text.split(/[、，,；;]|以及|还有|和|与|及/).map((part) => cleanRolePart(part));
+  return [...new Set(parts.filter(Boolean))].slice(0, 8);
+}
+
+function previousAssistantContent(session) {
+  const messages = session?.messages || [];
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index].role === 'assistant') return String(messages[index].content || '');
+  }
+  return '';
+}
+
+export function extractProposedTeamRoles(text) {
+  const found = [];
+  const accept = (raw) => {
+    let value = String(raw ?? '')
+      .replace(/\*\*|__|`/g, '')
+      .replace(/^\d+[.、)）]\s*/, '')
+      .replace(/^[-*]\s+/, '')
+      .trim();
+    value = value.replace(/\s*(?:Bot|机器人|智能体)$/i, '').trim();
+    if (!value || value.length > 20) return;
+    if (/^(?:Bot|岗位|成员|角色|阶段|目标|主责|序号|工具箱|知识库|角色设定)/i.test(value)) return;
+    if (!/(?:策划|设计师|分析师|工程师|经理|专员|助理|运营|制作|编剧|导演|编辑|顾问|开发|研究|摄影|美工|产品|客服|财务)$/.test(value)) {
+      return;
+    }
+    found.push(canonicalRole(value));
+  };
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('|')) {
+      const cells = trimmed
+        .replace(/^\|/, '')
+        .replace(/\|$/, '')
+        .split('|')
+        .map((cell) => cell.trim());
+      if (cells.length >= 2) accept(cells[0]);
+    } else {
+      const heading = trimmed.match(/^#{2,4}\s*(.+)$/);
+      if (heading) accept(heading[1]);
+    }
+  }
+  return [...new Set(found)].slice(0, 8);
+}
+
+function latestProposedTeamRoles(session) {
+  const messages = session?.messages || [];
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index].role !== 'assistant') continue;
+    const roles = extractProposedTeamRoles(messages[index].content);
+    if (roles.length) return roles;
+  }
+  return [];
+}
+
+function isConfirmationMessage(text) {
+  const compact = String(text ?? '').replace(/\s+/g, '');
+  if (!compact || compact.length > 120) return false;
+  if (/(?:不要|不行|不用|别创建|暂不|不同意|不按)/.test(compact)) return false;
+  return (
+    /(?:按|照|按照|依照).{0,4}(?:你|您).{0,4}(?:推荐|说的|建议|方案|配置|意思)/.test(compact) ||
+    /(?:就按这个|就按这|就照这个|按这个来|按此执行|按刚才.{0,6}方案)/.test(compact) ||
+    /(?:确认|同意|通过|批准|开始创建|开始组建|直接创建|直接组建|就这么办|就这么做|可以开始|开始吧)/.test(
+      compact,
+    )
+  );
+}
+
+function isCreationComplaint(text) {
+  const value = String(text ?? '').replace(/\s+/g, ' ');
+  return /(?:并没有|没有|还没|没|未).{0,12}(?:看到|看见|发现|创建|创建好|生成).{0,16}(?:团队|bot|成员|机器人)/i.test(
+    value,
+  );
+}
+
+function buildManagerRequestContext(session, content) {
+  if (!session?.messages) return String(content ?? '');
+  const texts = session.messages
+    .filter((message) => message.role === 'user' && !message.error)
+    .map((message) => String(message.content || '').trim())
+    .filter(Boolean)
+    .slice(-4);
+  return (texts.length ? texts.join('\n') : String(content ?? '')).slice(-2000);
 }
 
 /**
@@ -96,6 +195,7 @@ function cleanRolePart(raw) {
 export function parseManagerCommand(content) {
   const text = String(content ?? '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
   if (!text) return null;
+  if (isCreationComplaint(text)) return null;
   const hasTalentTarget =
     TARGET_PATTERN.test(text) ||
     /(?:招一个|招个|招人|招聘)/.test(text) ||
@@ -276,9 +376,57 @@ function pickModelBindings(db, request) {
   };
 }
 
-export function maybeHandleManagerCommand(db, assistant, content) {
+export function maybeHandleManagerCommand(db, assistant, content, session = null) {
   if (!assistant || assistant.kind !== 'assistant') return null;
-  const command = parseManagerCommand(content);
+  const text = String(content ?? '').trim();
+  let command = parseManagerCommand(text);
+  let contextualMode = '';
+
+  if (session && !command?.roles?.length) {
+    const previousAssistant = previousAssistantContent(session);
+    if (/(?:请告诉我需要哪些岗位|需要哪些岗位)/.test(previousAssistant)) {
+      const roles = parseRoleList(text);
+      if (roles.length) {
+        command = { roles, explicitName: '' };
+        contextualMode = 'roles';
+      }
+    }
+    if (!command && isConfirmationMessage(text)) {
+      const roles = latestProposedTeamRoles(session);
+      if (roles.length) {
+        command = { roles, explicitName: '' };
+        contextualMode = 'confirmation';
+      }
+    }
+    if (!command && isCreationComplaint(text)) {
+      const existingTeam = (db.agents || []).filter((agent) => agent.kind !== 'assistant');
+      if (existingTeam.length) {
+        return {
+          reply:
+            `我查过当前团队了，现在有这些 Bot：${existingTeam.map((agent) => `「${agent.name}」(${agent.role})`).join('、')}。` +
+            '你可以在左侧「Bot 成员」列表或「团队创建」页看到它们；如果还缺少岗位，直接告诉我岗位名即可。',
+          created: [],
+          skipped: [],
+          createdDocuments: [],
+        };
+      }
+      const roles = latestProposedTeamRoles(session);
+      if (roles.length) {
+        command = { roles, explicitName: '' };
+        contextualMode = 'recovery';
+      } else {
+        return {
+          reply:
+            '我查了当前团队：除了总经理小序，确实还没有创建任何新 Bot。之前给出的只是文字方案，没有真正写入团队。\n\n' +
+            '请直接发岗位名单，例如：「帮我创建内容策划、视觉设计师、数据分析师、视频制作」；' +
+            '如果已经确认过上面的方案，也可以说：「按刚才确认的方案创建」。这次我会实际创建并回报成员名单。',
+          created: [],
+          skipped: [],
+          createdDocuments: [],
+        };
+      }
+    }
+  }
   if (!command) return null;
 
   if (!command.roles.length) {
@@ -294,6 +442,7 @@ export function maybeHandleManagerCommand(db, assistant, content) {
     };
   }
 
+  const requestContext = session ? buildManagerRequestContext(session, text) : text;
   const created = [];
   const skipped = [];
   const createdDocuments = [];
@@ -311,11 +460,11 @@ export function maybeHandleManagerCommand(db, assistant, content) {
     }
     const name = uniqueAgentName(db, command.roles.length === 1 ? command.explicitName : '', role);
     const style = styleForRole(role);
-    const skillIds = skillsForRole(db, role, content);
-    const pluginIds = pluginsForRole(db, role, content);
+    const skillIds = skillsForRole(db, role, requestContext);
+    const pluginIds = pluginsForRole(db, role, requestContext);
     const knowledge = knowledgeForRole(db, role, sourceDocuments);
     if (knowledge.created) createdDocuments.push(knowledge.created);
-    const models = pickModelBindings(db, content);
+    const models = pickModelBindings(db, requestContext);
     const timestamp = nowIso();
     const agent = {
       id: `agent-${crypto.randomUUID().slice(0, 8)}`,
@@ -326,7 +475,7 @@ export function maybeHandleManagerCommand(db, assistant, content) {
         `你是${name}，在团队中担任${role}。你由总经理小序根据用户的想法组建。\n\n` +
         `工作方式：先确认目标、边界与验收标准；结论先行，再给依据与下一步；区分事实、推断与假设，不编造数据；` +
         `交付必须可检查、可执行。遇到不确定的信息先说明缺什么，完成后向总经理小序提交可核对的成果。\n\n` +
-        `用户的原始要求：${content}`,
+        `用户的原始要求：${requestContext}`,
       model: models.text?.model || db.settings.model || '',
       ...(models.modelConfigId ? { modelConfigId: models.modelConfigId } : {}),
       color: style.color,
@@ -363,7 +512,13 @@ export function maybeHandleManagerCommand(db, assistant, content) {
     };
   }
 
-  const lines = ['收到，我已按照你的想法完成团队组建。', ''];
+  const intro =
+    contextualMode === 'recovery'
+      ? '你说得对：我核对后发现，之前只是给出了文字方案，并没有真正创建 Bot。现在已按之前确认的方案补建：'
+      : contextualMode === 'confirmation'
+        ? '收到，已按你确认的方案完成团队组建：'
+        : '收到，我已按照你的想法完成团队组建。';
+  const lines = [intro, ''];
   for (const item of created) {
     lines.push(`- **${item.agent.name}** · ${item.agent.role}`);
     lines.push(`  - 工具箱：${item.skillNames.join('、') || '已配置工作区 Skill'}${item.pluginCount ? `，并选择了 ${item.pluginCount} 个插件` : ''}`);

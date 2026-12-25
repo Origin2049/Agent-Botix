@@ -1196,7 +1196,8 @@ app.post('/api/chat', async (req, res) => {
   const settings = db.settings || {};
   const demo = Boolean(settings.demoMode);
 
-  const managerResult = agent.kind === 'assistant' ? maybeHandleManagerCommand(db, agent, content) : null;
+  const managerResult =
+    agent.kind === 'assistant' ? maybeHandleManagerCommand(db, agent, content, session) : null;
   if (managerResult) {
     writeEvent(res, 'status', {
       text: managerResult.created.length ? '总经理小序正在按你的想法组建团队…' : '总经理小序正在整理团队计划…',
