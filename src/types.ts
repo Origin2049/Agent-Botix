@@ -113,6 +113,14 @@ export interface KnowledgeFolderSource {
   lastError: string | null;
 }
 
+export interface KnowledgeCitation {
+  documentId: string;
+  title: string;
+  chunkIndex: number;
+  excerpt: string;
+  score: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -120,6 +128,7 @@ export interface ChatMessage {
   createdAt: string;
   demo?: boolean;
   error?: boolean;
+  citations?: KnowledgeCitation[];
 }
 
 export interface ChatSession {

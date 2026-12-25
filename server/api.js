@@ -36,6 +36,11 @@ import {
   syncKnowledgeFolderIfNeeded,
 } from './knowledge-folder.js';
 import {
+  buildRetrievalQuery,
+  knowledgeCitations,
+  retrieveKnowledge,
+} from './knowledge-retrieval.js';
+import {
   CapabilityImportError,
   importSkillsAndPluginsFromGitHub,
   importSkillsAndPluginsFromZip,
@@ -1242,11 +1247,40 @@ app.post('/api/chat', async (req, res) => {
     return;
   }
 
+  let knowledgeRetrieval;
+  try {
+    knowledgeRetrieval = retrieveKnowledge(agent, db, buildRetrievalQuery(session));
+  } catch (error) {
+    console.error('[knowledge retrieval error]', error);
+    knowledgeRetrieval = {
+      query: content,
+      scope: agent.knowledgeScope === 'all' ? 'all' : 'selected',
+      totalDocuments: 0,
+      totalChunks: 0,
+      terms: [],
+      hits: [],
+    };
+  }
+  const citations = knowledgeCitations(knowledgeRetrieval);
+  if (citations.length) {
+    writeEvent(res, 'sources', {
+      citations,
+      scope: knowledgeRetrieval.scope,
+      totalDocuments: knowledgeRetrieval.totalDocuments,
+    });
+  }
+
   if (demo) {
     try {
       writeEvent(res, 'status', { text: '正在梳理上下文与知识库…' });
       await sleep(420);
-      const reply = generateDemoReply(agent, content, db.documents);
+      const demoDocuments = knowledgeRetrieval.hits.map((hit) => ({
+        id: hit.documentId,
+        title: hit.title,
+        content: hit.text,
+        enabled: true,
+      }));
+      const reply = generateDemoReply(agent, content, demoDocuments);
       for (const chunk of demoChunks(reply)) {
         if (res.destroyed) break;
         writeEvent(res, 'delta', { content: chunk });
@@ -1259,6 +1293,7 @@ app.post('/api/chat', async (req, res) => {
           content: reply,
           createdAt: nowIso(),
           demo: true,
+          ...(citations.length ? { citations } : {}),
         };
         session.messages.push(assistantMessage);
         session.updatedAt = nowIso();
@@ -1287,11 +1322,16 @@ app.post('/api/chat', async (req, res) => {
 
   let partial = '';
   try {
-    writeEvent(res, 'status', { text: '正在连接模型服务…' });
+    writeEvent(res, 'status', {
+      text: citations.length
+        ? `已检索到 ${citations.length} 段相关知识，正在生成回答…`
+        : '正在连接模型服务…',
+    });
     const reply = await streamFromProvider({
       agent,
       session,
       db,
+      retrieval: knowledgeRetrieval,
       onDelta(delta) {
         partial += delta;
         writeEvent(res, 'delta', { content: delta });
@@ -1303,6 +1343,7 @@ app.post('/api/chat', async (req, res) => {
       content: reply,
       createdAt: nowIso(),
       demo: false,
+      ...(citations.length ? { citations } : {}),
     };
     session.messages.push(assistantMessage);
     session.updatedAt = nowIso();
@@ -1330,6 +1371,7 @@ app.post('/api/chat', async (req, res) => {
       createdAt: nowIso(),
       demo: false,
       error: true,
+      ...(citations.length ? { citations } : {}),
     };
     session.messages.push(assistantMessage);
     session.updatedAt = nowIso();

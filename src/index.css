@@ -13371,3 +13371,93 @@ a:focus:not(:focus-visible) {
     grid-template-columns: 1fr;
   }
 }
+
+/* ───────────────────────────── RAG citations ───────────────────────────── */
+
+.msg-citations {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  padding: 0 2px;
+}
+
+.msg-citations-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #91a397;
+  font-size: 8px;
+  font-weight: 620;
+  white-space: nowrap;
+}
+
+.msg-citation {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 250px;
+  padding: 2px 6px;
+  color: #55745a;
+  font-size: 8.5px;
+  text-decoration: none;
+  border: 1px solid #dce8d3;
+  border-radius: 6px;
+  background: #f6faf1;
+  transition: border-color 0.16s, background 0.16s;
+}
+
+.msg-citation:hover {
+  border-color: #b6d1a6;
+  background: #eff7e6;
+}
+
+.msg-citation span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.msg-citation small {
+  flex: 0 0 auto;
+  color: #91a693;
+  font-size: 7px;
+  white-space: nowrap;
+}
+
+.context-scope-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 9px;
+  color: #66845d;
+  border: 1px solid #dbe8d2;
+  border-radius: 10px;
+  background: #f7fbf1;
+}
+
+.context-scope-card > svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: #719360;
+}
+
+.context-scope-card > span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.context-scope-card strong {
+  color: #47654c;
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.context-scope-card small {
+  color: #8ba08d;
+  font-size: 8.5px;
+  line-height: 1.5;
+}

@@ -41,6 +41,7 @@ import {
   type AppState,
   type ChatMessage,
   type ChatSession,
+  type KnowledgeCitation,
   type ToolItem,
 } from '../types';
 import {
@@ -107,6 +108,7 @@ interface StreamState {
   done: boolean;
   hasError: boolean;
   errorMessage?: string;
+  citations: KnowledgeCitation[];
 }
 
 function dayLabel(iso: string): string {
@@ -150,6 +152,7 @@ function MessageBubble({
         <div className={cn('msg-bubble', isUser ? 'user-bubble' : 'assistant-bubble', message.error && 'is-error')}>
           {isUser ? <p>{message.content}</p> : <Markdown content={message.content} />}
         </div>
+        {!isUser && <KnowledgeCitationList citations={message.citations} />}
         {!isUser && onCopy && (
           <div className="msg-actions">
             <button type="button" className="msg-copy-btn" onClick={() => onCopy(message)}>
@@ -160,6 +163,29 @@ function MessageBubble({
         )}
       </div>
       {isUser && <span className="user-avatar">{ownerName.slice(0, 1)}</span>}
+    </div>
+  );
+}
+
+function KnowledgeCitationList({ citations }: { citations?: KnowledgeCitation[] }) {
+  if (!citations?.length) return null;
+  return (
+    <div className="msg-citations" aria-label="知识库引用">
+      <span className="msg-citations-label">
+        <BookOpen size={12} />
+        RAG 引用
+      </span>
+      {citations.map((citation) => (
+        <Link
+          key={`${citation.documentId}-${citation.chunkIndex}`}
+          to={`/knowledge?doc=${encodeURIComponent(citation.documentId)}`}
+          className="msg-citation"
+          title={citation.excerpt}
+        >
+          <span>{citation.title}</span>
+          <small>片段 {citation.chunkIndex + 1}</small>
+        </Link>
+      ))}
     </div>
   );
 }
@@ -437,6 +463,7 @@ function ChatPageInner({ state }: { state: AppState }) {
       status: '正在整理上下文…',
       done: false,
       hasError: false,
+      citations: [],
     });
 
     let streamError: string | null = null;
@@ -454,6 +481,13 @@ function ChatPageInner({ state }: { state: AppState }) {
           onStatus: (data) => {
             setStream((current) =>
               current && current.sessionId === sessionId ? { ...current, status: data.text } : current,
+            );
+          },
+          onSources: (data) => {
+            setStream((current) =>
+              current && current.sessionId === sessionId
+                ? { ...current, citations: data.citations }
+                : current,
             );
           },
           onDelta: (data) => {
@@ -476,6 +510,7 @@ function ChatPageInner({ state }: { state: AppState }) {
                     assistantContent: data.message.content,
                     status: '',
                     done: true,
+                    citations: data.message.citations || current.citations,
                   }
                 : current,
             );
@@ -492,6 +527,7 @@ function ChatPageInner({ state }: { state: AppState }) {
                     done: true,
                     hasError: true,
                     errorMessage: data.message,
+                    citations: data.messageRecord?.citations || current.citations,
                   }
                 : current,
             );
@@ -531,7 +567,10 @@ function ChatPageInner({ state }: { state: AppState }) {
     .map((id) => toolMap.get(id))
     .filter((tool): tool is ToolItem => Boolean(tool && tool.enabled));
   const selectedKnowledgeIds = new Set(activeAgent?.knowledgeIds || []);
-  const enabledDocs = documents.filter((document) => document.enabled && selectedKnowledgeIds.has(document.id));
+  const readsAllKnowledge = activeAgent?.knowledgeScope === 'all';
+  const enabledDocs = documents.filter(
+    (document) => document.enabled && (readsAllKnowledge || selectedKnowledgeIds.has(document.id)),
+  );
   const usingDemo = settings.demoMode;
   const textModelConfigs = settings.modelConfigs.filter((config) => (config.modality || 'text') === 'text');
   const activeModelConfig = activeAgent
@@ -728,6 +767,7 @@ function ChatPageInner({ state }: { state: AppState }) {
                           </div>
                         )}
                       </div>
+                      <KnowledgeCitationList citations={stream.citations} />
                     </div>
                   </div>
                 )}
@@ -936,22 +976,38 @@ function ChatPageInner({ state }: { state: AppState }) {
 
             <div className="context-section">
               <div className="context-section-title">
-                <h4>关联知识</h4>
+                <h4>知识检索范围</h4>
                 <span className="context-count">{enabledDocs.length}</span>
               </div>
-              <div className="context-doc-list">
-                {enabledDocs.slice(0, 3).map((document) => (
-                  <Link key={document.id} to={`/knowledge?doc=${document.id}`} className="context-doc">
-                    <BookOpen size={14} />
-                    <span>{document.title}</span>
-                    <ChevronRight size={13} />
-                  </Link>
-                ))}
-                {enabledDocs.length === 0 && (
-                  <span className="context-empty-line">这个 Bot 还没有选中的知识文档</span>
-                )}
-              </div>
-              <p className="context-note">对话时只带入该 Bot 在「知识库配置」中选中的已启用文档。</p>
+              {readsAllKnowledge ? (
+                <div className="context-scope-card">
+                  <BookOpen size={15} />
+                  <span>
+                    <strong>全库 RAG</strong>
+                    <small>
+                      {enabledDocs.length > 0
+                        ? `从全部 ${enabledDocs.length} 篇已启用文档中按问题检索相关片段`
+                        : '知识库还没有已启用的文档'}
+                    </small>
+                  </span>
+                </div>
+              ) : (
+                <div className="context-doc-list">
+                  {enabledDocs.slice(0, 3).map((document) => (
+                    <Link key={document.id} to={`/knowledge?doc=${document.id}`} className="context-doc">
+                      <BookOpen size={14} />
+                      <span>{document.title}</span>
+                      <ChevronRight size={13} />
+                    </Link>
+                  ))}
+                  {enabledDocs.length === 0 && (
+                    <span className="context-empty-line">这个 Bot 还没有选中的知识文档</span>
+                  )}
+                </div>
+              )}
+              <p className="context-note">
+                对话时会按当前问题检索最相关的知识片段（RAG），不会把整库内容一次塞给模型。
+              </p>
             </div>
           </div>
           <div className="context-foot">

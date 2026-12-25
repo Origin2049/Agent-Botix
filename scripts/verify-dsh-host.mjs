@@ -6,6 +6,11 @@ import JSZip from 'jszip';
 import { apply, API_PREFIX } from '../dsh/host.js';
 import { buildCapabilityPromptSection } from '../server/capabilities.js';
 import { buildMessages } from '../server/provider.js';
+import {
+  chunkDocumentContent,
+  knowledgeQueryTerms,
+  retrieveKnowledge,
+} from '../server/knowledge-retrieval.js';
 import { parseManagerCommand } from '../server/team-manager.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-bot-dsh-host-'));
@@ -30,7 +35,7 @@ const ctx = {
       listBundles: async () => [
         {
           name: 'agent-bot-workbench',
-          version: '1.10.0',
+          version: '1.11.0',
           description: 'Workbench bundle',
           enabled: true,
           installed: true,
@@ -151,8 +156,59 @@ const events = [...raw.matchAll(/^event: (.+)$/gm)].map((match) => match[1]);
 console.log('chat', chatResponse.status, 'events', [...new Set(events)].join(','), 'has greeting', raw.includes('我是小满'));
 
 const after = (await json('GET', '/api/state')).payload;
-const prompt = buildMessages(after.agents.find((agent) => agent.id === agentId), { messages: [] }, after)[0].content;
-console.log('agent knowledge selected', prompt.includes('QUANTUM_RELEASE_CHECKLIST_2026'));
+const selectedAgentForPrompt = after.agents.find((agent) => agent.id === agentId);
+const selectedRetrieval = retrieveKnowledge(
+  selectedAgentForPrompt,
+  after,
+  'QUANTUM_RELEASE_CHECKLIST_2026',
+);
+const prompt = buildMessages(
+  selectedAgentForPrompt,
+  { messages: [{ role: 'user', content: '请告诉我 QUANTUM_RELEASE_CHECKLIST_2026 的要求' }] },
+  after,
+)[0].content;
+console.log(
+  'agent knowledge RAG selected',
+  selectedRetrieval.hits.length > 0,
+  selectedRetrieval.totalDocuments === 1,
+  prompt.includes('QUANTUM_RELEASE_CHECKLIST_2026'),
+  prompt.includes('知识库检索'),
+);
+if (
+  selectedRetrieval.hits.length === 0 ||
+  selectedRetrieval.totalDocuments !== 1 ||
+  !prompt.includes('QUANTUM_RELEASE_CHECKLIST_2026')
+) {
+  throw new Error('Selected-scope RAG did not retrieve the configured knowledge document.');
+}
+
+const ragChatResponse = await fetch(`${base}/api/chat`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({
+    sessionId,
+    agentId,
+    content: '请告诉我 QUANTUM_RELEASE_CHECKLIST_2026 的要求',
+  }),
+});
+const ragRaw = await ragChatResponse.text();
+const ragState = (await json('GET', '/api/state')).payload;
+const ragAssistant = [...ragState.sessions.find((item) => item.id === sessionId).messages]
+  .reverse()
+  .find((message) => message.role === 'assistant' && message.citations?.length);
+console.log(
+  'rag chat citations',
+  ragChatResponse.status,
+  ragRaw.includes('event: sources'),
+  ragAssistant?.citations?.some((citation) => citation.documentId === documentId),
+);
+if (
+  ragChatResponse.status !== 200 ||
+  !ragRaw.includes('event: sources') ||
+  !ragAssistant?.citations?.some((citation) => citation.documentId === documentId)
+) {
+  throw new Error('RAG chat did not emit/persist its source citations.');
+}
 
 const groupResponse = await json('POST', '/api/workgroups', {
   title: '协作流程测试',
@@ -459,7 +515,11 @@ const allScopeUpdate = await json('PUT', `/api/agents/${agentId}`, {
 });
 const allScopeState = allScopeUpdate.payload;
 const allScopeAgent = allScopeState.agents.find((agent) => agent.id === agentId);
-const allScopePrompt = buildMessages(allScopeAgent, { messages: [] }, allScopeState)[0].content;
+const allScopePrompt = buildMessages(
+  allScopeAgent,
+  { messages: [{ role: 'user', content: '请说明 QUANTUM_RELEASE_CHECKLIST_2026 的要求' }] },
+  allScopeState,
+)[0].content;
 const allScopeDocResponse = await json('POST', '/api/documents', {
   title: '全库动态文档',
   content: '全库动态知识标记 ALL_SCOPE_DYNAMIC_2026。',
@@ -467,9 +527,14 @@ const allScopeDocResponse = await json('POST', '/api/documents', {
 const allScopeState2 = allScopeDocResponse.payload;
 const allScopePrompt2 = buildMessages(
   allScopeState2.agents.find((agent) => agent.id === agentId),
-  { messages: [] },
+  { messages: [{ role: 'user', content: 'ALL_SCOPE_DYNAMIC_2026 是什么？' }] },
   allScopeState2,
 )[0].content;
+const selectedScopeLeakCheck = retrieveKnowledge(
+  { ...allScopeState2.agents.find((agent) => agent.id === agentId), knowledgeScope: 'selected', knowledgeIds: [documentId] },
+  allScopeState2,
+  'ALL_SCOPE_DYNAMIC_2026',
+);
 const invalidScopeResponse = await json('PUT', `/api/agents/${agentId}`, {
   knowledgeScope: 'invalid-scope',
 });
@@ -480,6 +545,8 @@ console.log(
   allScopeAgent?.knowledgeIds.length === 0,
   allScopePrompt.includes('QUANTUM_RELEASE_CHECKLIST_2026'),
   allScopePrompt2.includes('ALL_SCOPE_DYNAMIC_2026'),
+  selectedScopeLeakCheck.totalDocuments === 1,
+  selectedScopeLeakCheck.hits.length === 0,
   invalidScopeResponse.status === 400,
 );
 if (
@@ -487,6 +554,7 @@ if (
   allScopeAgent?.knowledgeScope !== 'all' ||
   allScopeAgent.knowledgeIds.length !== 0 ||
   !allScopePrompt2.includes('ALL_SCOPE_DYNAMIC_2026') ||
+  selectedScopeLeakCheck.hits.length !== 0 ||
   invalidScopeResponse.status !== 400
 ) {
   throw new Error('Knowledge all scope did not include all enabled documents dynamically.');

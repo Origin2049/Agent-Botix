@@ -4,6 +4,7 @@ import type {
   HostPluginsResponse,
   ImportCapabilityResponse,
   ImportDocumentResponse,
+  KnowledgeCitation,
   KnowledgeFolderSyncResponse,
   StateResponse,
 } from './types';
@@ -69,6 +70,11 @@ export interface ChatStreamHandlers {
   onMeta?: (data: { sessionId: string; agentId: string; title: string; userMessage: ChatMessage }) => void;
   onStatus?: (data: { text: string }) => void;
   onDelta?: (data: { content: string }) => void;
+  onSources?: (data: {
+    citations: KnowledgeCitation[];
+    scope: 'selected' | 'all';
+    totalDocuments: number;
+  }) => void;
   onDone?: (data: { message: ChatMessage; title: string }) => void;
   onError?: (data: { message: string; messageRecord?: ChatMessage }) => void;
 }
@@ -124,6 +130,7 @@ export async function streamChat(
     if (event === 'meta') handlers.onMeta?.(data);
     else if (event === 'status') handlers.onStatus?.(data);
     else if (event === 'delta') handlers.onDelta?.(data);
+    else if (event === 'sources') handlers.onSources?.(data);
     else if (event === 'done') handlers.onDone?.(data);
     else if (event === 'error') handlers.onError?.(data);
   };

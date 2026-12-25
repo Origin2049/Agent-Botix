@@ -1,5 +1,6 @@
 import { buildCapabilityPromptSection } from './capabilities.js';
 import { MODEL_MODALITY_META, modelModalityOf, resolveModelConfigForAgent } from './model-configs.js';
+import { buildRetrievalQuery, retrieveKnowledge } from './knowledge-retrieval.js';
 
 export class ProviderError extends Error {
   constructor(message, status = 502) {
@@ -34,39 +35,44 @@ function buildModelsEndpoint(baseUrl) {
   return `${base}/models`;
 }
 
-function buildSystemPrompt(agent, db) {
-  const selectedKnowledge = new Set(Array.isArray(agent.knowledgeIds) ? agent.knowledgeIds : []);
-  const readsAllKnowledge = agent.knowledgeScope === 'all';
-  const docs = (db.documents || []).filter(
-    (doc) => doc.enabled && (readsAllKnowledge || selectedKnowledge.has(doc.id)),
-  );
-  let knowledge = '';
-  if (docs.length) {
-    const budget = 8000;
-    let used = 0;
-    const chunks = [];
-    for (const doc of docs) {
-      const content = String(doc.content || '').trim();
-      if (!content) continue;
-      const piece = `### ${doc.title}\n${content.slice(0, Math.max(0, Math.min(2400, budget - used)))}`;
-      if (used + piece.length > budget) break;
-      chunks.push(piece);
-      used += piece.length;
-    }
-    if (chunks.length) {
-      knowledge = `\n\n以下是工作区已启用的知识库文档，请优先参考其中的事实与品牌规范；如果文档中没有答案，请明确说明：\n\n${chunks.join('\n\n')}`;
-    }
+function buildKnowledgePrompt(retrieval) {
+  if (!retrieval) return '';
+  const hits = Array.isArray(retrieval.hits) ? retrieval.hits : [];
+  if (hits.length) {
+    const chunks = hits
+      .map(
+        (hit, index) =>
+          `[知识片段 ${index + 1}] 《${hit.title}》 · 第 ${hit.chunkIndex + 1} 段\n${hit.text}`,
+      )
+      .join('\n\n');
+    return (
+      `\n\n[知识库检索]\n本次通过本地 RAG 从该 Bot 的知识范围（候选 ${retrieval.totalDocuments ?? 0} 篇可用文档）中检索到 ${hits.length} 段相关片段。` +
+      `请优先依据这些片段回答，并在相关结论后用《文档标题》标注来源；片段可能不完整，若不足以回答，请明确说明“知识库中未检索到足够信息”，不要编造。\n\n${chunks}`
+    );
   }
+  if ((retrieval.totalDocuments || 0) > 0) {
+    return (
+      `\n\n[知识库检索]\n已在当前 Bot 知识范围的 ${retrieval.totalDocuments} 篇已启用文档中检索，` +
+      '但本次问题没有命中相关片段。请不要假定自己读过未提供的知识；如果知识库中没有答案，请明确说明。'
+    );
+  }
+  return '';
+}
+
+function buildSystemPrompt(agent, db, retrieval) {
+  const knowledge = buildKnowledgePrompt(retrieval);
   const capabilities = buildCapabilityPromptSection(db, agent);
   return `${agent.systemPrompt || `你是${agent.name}，担任${agent.role}。`}${capabilities}${knowledge}`;
 }
 
-export function buildMessages(agent, session, db) {
+export function buildMessages(agent, session, db, retrieval) {
+  const knowledgeRetrieval =
+    retrieval === undefined ? retrieveKnowledge(agent, db, buildRetrievalQuery(session)) : retrieval;
   const history = (session.messages || [])
     .filter((message) => !message.error && (message.role === 'user' || message.role === 'assistant'))
     .slice(-20)
     .map((message) => ({ role: message.role, content: message.content }));
-  return [{ role: 'system', content: buildSystemPrompt(agent, db) }, ...history];
+  return [{ role: 'system', content: buildSystemPrompt(agent, db, knowledgeRetrieval) }, ...history];
 }
 
 function explainHttpError(status, rawBody) {
@@ -86,7 +92,7 @@ function explainHttpError(status, rawBody) {
   return detail ? `${summary}：${detail}` : summary;
 }
 
-export async function streamFromProvider({ agent, session, db, onDelta }) {
+export async function streamFromProvider({ agent, session, db, onDelta, retrieval }) {
   const settings = db.settings || {};
   const config = resolveModelConfigForAgent(settings, agent);
   if (config && modelModalityOf(config) !== 'text') {
@@ -101,10 +107,12 @@ export async function streamFromProvider({ agent, session, db, onDelta }) {
       400,
     );
   }
+  const knowledgeRetrieval =
+    retrieval === undefined ? retrieveKnowledge(agent, db, buildRetrievalQuery(session)) : retrieval;
   const endpoint = buildModelEndpoint(config);
   const body = {
     model: config.model || agent.model || settings.model,
-    messages: buildMessages(agent, session, db),
+    messages: buildMessages(agent, session, db, knowledgeRetrieval),
     temperature: typeof agent.temperature === 'number' ? agent.temperature : 0.6,
     stream: true,
   };

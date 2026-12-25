@@ -924,7 +924,7 @@ export function AgentsPage() {
                   </span>
                   <span>
                     <strong>通读全部知识库</strong>
-                    <small>自动用全部已启用文档；知识库以后新增的文档也会自动生效。</small>
+                    <small>自动把全部已启用文档纳入检索范围；知识库以后新增的文档也会自动生效。</small>
                   </span>
                   {form.knowledgeScope === 'all' && <Check size={15} />}
                 </button>
@@ -941,7 +941,7 @@ export function AgentsPage() {
                   </span>
                   <span>
                     <strong>精准搜索并选择</strong>
-                    <small>输入关键词，按标题、分类和正文筛选，再勾选需要给它的文档。</small>
+                    <small>输入关键词筛选并勾选文档，对话时只从这些文档里检索相关片段。</small>
                   </span>
                   {form.knowledgeScope === 'selected' && <Check size={15} />}
                 </button>
@@ -967,8 +967,8 @@ export function AgentsPage() {
                         : '知识库里目前没有已启用的文档。'}
                     </strong>
                     <p>
-                      不需要逐个勾选。之后知识库新增或停用的文档都会实时反映到「通读全部」；
-                      停用的文档不会被读取，也无需回来重新保存 Bot。
+                      不需要逐个勾选。这里设置的是 RAG 的知识检索范围：每次都按当前问题找最相关的片段。
+                      之后知识库新增或停用的文档会实时生效；停用的文档不会被读取。
                     </p>
                   </div>
                 </div>
@@ -1118,9 +1118,9 @@ export function AgentsPage() {
               )}
               <p className="form-hint">
                 {form.knowledgeScope === 'all'
-                  ? `已开启「通读全部知识库」：这个 Bot 会自动读取全部 ${enabledKnowledgeCount} 篇已启用文档；后续知识库变化不需要回来重新勾选。`
-                  : '只把已勾选且已启用的知识文档加入该 Bot 的上下文；搜索只用于筛选，勾选后才生效。'}
-                {' '}单次对话仍受知识预算限制。
+                  ? `已开启全库 RAG：每次回答都会从全部 ${enabledKnowledgeCount} 篇已启用文档中检索相关片段；后续知识库变化不需要回来重新勾选。`
+                  : 'RAG 只会从已勾选且已启用的文档中检索相关片段；搜索只用于筛选，勾选后才生效。'}
+                {' '}每次最多选取最相关的几段，不会把整库全文塞给模型。
               </p>
             </div>
 
